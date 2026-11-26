@@ -1,0 +1,19 @@
+{
+    "servers": {
+        "codeanalytics": {
+            "type": "http",
+            "url": "https://mcp.example.com/mcp",
+            "headers": {
+                "Authorization": "Bearer ${input:codeanalytics-mcp-token}"
+            }
+        }
+    },
+    "inputs": [
+        {
+            "id": "codeanalytics-mcp-token",
+            "type": "promptString",
+            "password": true,
+            "description": "Personal CodeAnalytics MCP token (create on the server: make mcp-token-create)"
+        }
+    ]
+}

@@ -1,0 +1,56 @@
+# Trivy Configuration
+# https://aquasecurity.github.io/trivy/latest/docs/references/configuration/config-file/
+
+# Severity levels to check
+severity:
+  - CRITICAL
+  - HIGH
+  - MEDIUM
+
+# Ignore vulnerabilities (false positives)
+ignore:
+  # Example: CVE-2023-xxxx if known to be benign
+  # - "CVE-2023-12345"
+
+# Scan options
+scan:
+  # Container Image Scans
+  image:
+    # Scan layers individually
+    layer: true
+    # Search for secrets in the image
+    secret: true
+  
+  # Filesystem Scans
+  fs:
+    # Directories to skip
+    skip-dirs:
+      - ".git"
+      - "node_modules"
+      - "__pycache__"
+      - ".venv"
+      - "venv"
+      - "env"
+      - ".mypy_cache"
+      - ".pytest_cache"
+      - "htmlcov"
+      - "reports"
+      - "dist"
+      - "build"
+      - "*.egg-info"
+    
+  # IaC Scans (Terraform, CloudFormation, Kubernetes)
+  config:
+    # Policy directory
+    policy:
+      - /scanner/config/policies
+
+# Output Format
+format: json
+
+# Cache
+cache:
+  dir: /root/.cache/trivy
+
+# Timeout
+timeout: 10m

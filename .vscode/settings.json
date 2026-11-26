@@ -1,0 +1,63 @@
+{
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+    "python.analysis.typeCheckingMode": "basic",
+    "python.analysis.autoImportCompletions": true,
+    
+    "[python]": {
+        "editor.defaultFormatter": "ms-python.black-formatter",
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+            "source.organizeImports": "explicit"
+        }
+    },
+    
+    "black-formatter.args": [
+        "--line-length=88"
+    ],
+    
+    "isort.args": [
+        "--profile=black"
+    ],
+    
+    "python.testing.pytestEnabled": true,
+    "python.testing.pytestArgs": [
+        "tests"
+    ],
+    
+    "files.exclude": {
+        "**/__pycache__": true,
+        "**/.pytest_cache": true,
+        "**/.mypy_cache": true,
+        "**/*.pyc": true,
+        "**/.venv": true
+    },
+    
+    "files.associations": {
+        "*.yml": "yaml",
+        "*.yaml": "yaml",
+        "Dockerfile*": "dockerfile",
+        "docker-compose*.yml": "dockercompose"
+    },
+    
+    "yaml.schemas": {
+        "https://json.schemastore.org/azure-pipelines.json": "azure-pipelines.yml",
+        "https://json.schemastore.org/github-action.json": ".github/workflows/*.yml"
+    },
+    
+    "docker.environment": {
+        "COMPOSE_PROJECT_NAME": "devsecops"
+    },
+    
+    "terminal.integrated.env.windows": {
+        "PYTHONPATH": "${workspaceFolder}"
+    },
+    "terminal.integrated.env.linux": {
+        "PYTHONPATH": "${workspaceFolder}"
+    },
+    "terminal.integrated.env.osx": {
+        "PYTHONPATH": "${workspaceFolder}"
+    },
+    "containers.environment": {
+        "COMPOSE_PROJECT_NAME": "devsecops"
+    }
+}

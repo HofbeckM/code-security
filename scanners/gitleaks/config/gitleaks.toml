@@ -1,0 +1,74 @@
+# Gitleaks Configuration
+# https://github.com/gitleaks/gitleaks
+
+title = "DevSecOps Gitleaks Configuration"
+
+[extend]
+# Extends the default Gitleaks rules
+useDefault = true
+
+# =============================================================================
+# Allowlist - globally allowed patterns
+# =============================================================================
+[allowlist]
+description = "Global exceptions for known false positives"
+
+# Ignore file paths
+paths = [
+    '''(^|/)\.env$''',
+    '''(^|/)\.env\.example$''',
+    '''(^|/)\.env\.template$''',
+    '''(^|/)\.env\.local$''',
+    '''(^|/)test[s]?/''',
+    '''(^|/)mock[s]?/''',
+    '''(^|/)fixture[s]?/''',
+    '''(^|/)__pycache__/''',
+    '''(^|/)\.git/''',
+    '''(^|/)node_modules/''',
+    '''(^|/)reports/''',
+    '''(^|/)\.venv/''',
+    '''(^|/)venv/''',
+    '''(^|/)build/''',
+    '''(^|/)dist/''',
+    '''\.md$''',
+    '''\.txt$''',
+]
+
+# Regex patterns for allowed values
+regexes = [
+    '''EXAMPLE_''',
+    '''PLACEHOLDER''',
+    '''your[-_].*[-_]here''',
+    '''xxx+''',
+    '''changeme''',
+    '''dummy''',
+    '''test[-_]?key''',
+    '''fake[-_]?''',
+]
+
+# Ignore commits
+commits = [
+    # Example: known initial commits
+]
+
+# =============================================================================
+# Additional rules
+# =============================================================================
+
+[[rules]]
+id = "german-password-assignment"
+description = "German-language password assignment in code"
+regex = '''(?i)(passwort|kennwort|geheim)\s*[:=]\s*['""][^'""]{8,}['""]'''
+keywords = ["passwort", "kennwort", "geheim"]
+
+[[rules]]
+id = "azure-connection-string"
+description = "Azure Connection String"
+regex = '''(?i)DefaultEndpointsProtocol=https;AccountName=[^;]+;AccountKey=[A-Za-z0-9+/=]{86,88};'''
+keywords = ["DefaultEndpointsProtocol", "AccountKey"]
+
+[[rules]]
+id = "generic-bearer-token"
+description = "Bearer Token in Code"
+regex = '''(?i)bearer\s+[a-z0-9\-_=]{20,}'''
+keywords = ["bearer"]

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  OWASP Dependency-Check Suppression Rules
+  =======================================================================
+  False positives are suppressed here. Dependency-Check maps artifacts
+  heuristically via CPE entries, which occasionally produces wrong matches
+  (e.g. "commons-io" is mapped to an unrelated component of the same name).
+
+  Every suppression MUST be justified - otherwise real vulnerabilities
+  silently disappear from the Faraday dashboard.
+
+  Docs: https://dependency-check.github.io/DependencyCheck/general/suppression.html
+
+  Example:
+    <suppress until="2027-01-01Z">
+      <notes>False positive: CPE mapping matches an unrelated component.</notes>
+      <packageUrl regex="true">^pkg:pypi/requests@.*$</packageUrl>
+      <cve>CVE-0000-00000</cve>
+    </suppress>
+-->
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+</suppressions>

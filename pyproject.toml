@@ -1,0 +1,189 @@
+[project]
+name = "codeanalytics"
+version = "1.0.0"
+description = "Self-hosted security scanning for Git repositories with ticket sync (Faraday, GitHub Issues, DefectDojo) and an MCP server for AI triage"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Michael Hofbeck" }]
+keywords = ["devsecops", "security", "sast", "sca", "mcp", "faraday", "defectdojo", "github-issues"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Topic :: Security",
+    "Topic :: Software Development :: Quality Assurance",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+]
+
+# Runtime dependencies of all scripts. Exact versions are in uv.lock
+# (reproducible builds, and SCA scanners such as OSV see the actually
+# installed versions instead of the lower bounds).
+dependencies = [
+    "requests>=2.32.5",
+    "PyYAML>=6.0.2",
+    "rich>=14.0.0",
+    "python-dotenv>=1.1.0",
+    "croniter>=6.0.0",
+    "arq>=0.26.3",
+]
+
+[project.optional-dependencies]
+# Tools that the unused_deps scan invokes as subprocesses for the scanned
+# repositories - only in the pipeline image (arq-worker).
+scanners = [
+    "pip-check-reqs>=2.5.5",
+    "vulture>=2.14",
+]
+# MCP server (scripts/mcp_server) - SDK v2 (MCPServer instead of FastMCP).
+mcp = [
+    "mcp>=2.3,<3",
+]
+
+[dependency-groups]
+dev = [
+    "black>=25.1.0",
+    "mypy>=1.15.0",
+    "pytest>=8.3.0",
+    "pytest-cov>=6.0.0",
+    "pylint>=3.3.0",
+    "ruff>=0.11.0",
+]
+security = [
+    "bandit>=1.8.0",
+]
+
+[tool.uv]
+# Not an installable package (scripts in a flat layout) - uv only manages
+# the environment: "uv sync --all-extras" (development) or, in the images,
+# "uv sync --frozen --no-dev --extra <scanners|mcp>".
+package = false
+# Minimum versions without known vulnerabilities for transitive packages
+# reported by OSV/Trivy (applied on every "uv lock").
+constraint-dependencies = [
+    "certifi>=2026.11.20",
+    "python-multipart>=0.0.34",
+]
+
+# ==============================================
+# Tool Configurations
+# ==============================================
+
+[tool.black]
+line-length = 88
+target-version = ['py312']
+include = '\.pyi?$'
+extend-exclude = '''
+/(
+  # directories
+  \.eggs
+  | \.git
+  | \.hg
+  | \.mypy_cache
+  | \.tox
+  | \.venv
+  | _build
+  | buck-out
+  | build
+  | dist
+)/
+'''
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+python_files = ["test_*.py", "*_test.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = [
+    "-ra",
+    "-q",
+    "--strict-markers",
+    "--cov=src",
+    "--cov=scripts",
+    "--cov=utils",
+    "--cov-report=html",
+    "--cov-report=term-missing",
+]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "integration: marks tests as integration tests",
+    "unit: marks tests as unit tests",
+]
+
+[tool.mypy]
+python_version = "3.12"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+disallow_untyped_calls = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+follow_imports = "normal"
+strict_optional = true
+
+[[tool.mypy.overrides]]
+module = [
+    "rich.*",
+    "structlog.*",
+    "tenacity.*",
+]
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+# Broad "except Exception" is used deliberately where one failing part must
+# not stop the rest (one tracker, one scanner, cache warming); each place is
+# marked with a pylint disable comment and a reason.
+ignore = ["BLE001"]
+
+[tool.pylint.main]
+py-version = "3.12"
+ignore = [".venv", "venv", "__pycache__", ".git"]
+jobs = 0
+
+[tool.pylint.messages_control]
+disable = [
+    "C0111",  # missing-docstring
+    "C0103",  # invalid-name
+    "R0903",  # too-few-public-methods
+]
+
+[tool.pylint.design]
+# The orchestration functions (scan flow, report parsing, tracker sync)
+# combine many individual values; the default limits are too tight for that.
+max-args = 8
+max-positional-arguments = 8
+max-locals = 25
+max-attributes = 12
+
+[tool.pylint.format]
+max-line-length = 88
+
+[tool.coverage.run]
+source = ["src", "scripts", "utils"]
+omit = [
+    "*/tests/*",
+    "*/__pycache__/*",
+    "*/.venv/*",
+]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise AssertionError",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+    "class .*\\bProtocol\\):",
+    "@(abc\\.)?abstractmethod",
+]

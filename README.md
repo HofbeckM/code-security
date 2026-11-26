@@ -1,2 +1,430 @@
-# code-security
-Code Security Pipeline
+# CodeAnalytics
+
+Self-hosted security scanning for Git repositories with ticket management and
+an MCP server for AI-assisted triage.
+
+CodeAnalytics clones your repositories (Azure DevOps, GitHub, GitLab or any
+Git server), runs open-source scanners, deduplicates the results and keeps
+them in sync with a ticket tracker of your choice - **Faraday**, **GitHub
+Issues** or **DefectDojo**: new findings become tickets, fixed ones are
+closed, returning ones reopened, accepted risks stay untouched. An **MCP
+server** lets AI assistants (VS Code Copilot, Claude Code, ...) manage
+repositories, start scans, read scanner output and triage tickets.
+
+License: [Apache 2.0](LICENSE) - Copyright 2026 Michael Hofbeck. Integrated
+tools keep their own licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Contents
+
+- [Features](#features)
+- [Quick start (lite setup)](#quick-start-lite-setup)
+- [Components and setups](#components-and-setups)
+- [Configuration](#configuration)
+- [Ticket trackers](#ticket-trackers)
+- [Scanning](#scanning)
+- [MCP server](#mcp-server)
+- [Operations](#operations)
+- [Development and releases](#development-and-releases)
+
+## Features
+
+| Area | What you get |
+| --- | --- |
+| Git hosting | Azure DevOps Services/Server, GitHub (incl. Enterprise), GitLab, any Git server; tokens per provider or per repository, SSH URLs |
+| Scanners | Trivy (file system + all container images referenced by Dockerfiles, Compose and Kubernetes manifests), OSV-Scanner, OWASP Dependency-Check, Gitleaks, SonarQube, unused dependencies/dead code (pip-check-reqs, vulture, depcheck), OWASP ZAP against configured deployments |
+| Ticket trackers | Faraday, GitHub Issues, DefectDojo - per repository, combinable |
+| Ticket lifecycle | dedup keys, auto-close when fixed, reopen when back, re-check flag for manually closed findings still reported, accepted risks never touched, one ticket per CVE incident across Trivy/OSV/Dependency-Check, line moves keep the ticket (Faraday) |
+| Automation | cron schedule per repository (ARQ worker), job queue, run history with logs |
+| Quality | quality gates per repository (`--fail-on-gate`), Teams/Slack notifications |
+| AI | MCP server with personal tokens, roles, audit log; SonarQube findings hidden from AI by default |
+| Security | secrets redacted everywhere, non-root containers where possible, no public GitHub issues for vulnerabilities by default |
+
+## Quick start (lite setup)
+
+The lite setup runs Trivy, OSV-Scanner, Gitleaks, the unused-deps check,
+Faraday and the MCP server - about 3 GB RAM.
+
+```bash
+git clone <this repository> codeanalytics && cd codeanalytics
+
+# 1. Environment
+cp .env.example .env.local
+#    set at least REDIS_PASSWORD, FARADAY_PASSWORD, FARADAY_DB_PASSWORD and a
+#    Git token (GITHUB_TOKEN / AZURE_DEVOPS_PAT / GITLAB_TOKEN / GIT_TOKEN)
+#    MCP bootstrap token (>= 32 characters): MCP_AUTH_TOKEN=$(openssl rand -hex 32)
+
+# 2. Repositories: edit config/repositories.yaml (examples inside), e.g.
+#      my_app:
+#        name: my-app
+#        url: https://github.com/my-org/my-app
+
+# 3. Build and start (core + Faraday + MCP server)
+make build
+make up-lite
+
+# 4. Scan (inside the worker container, which has all tools)
+docker exec arq_worker python scripts/scan.py --project my_app
+
+# 5. Results: Faraday http://localhost:5985 (user faraday / FARADAY_PASSWORD)
+#    or via the MCP server http://localhost:8765/mcp
+```
+
+On first start Faraday needs a minute to initialize its database.
+
+## Components and setups
+
+The core always runs; everything else is a Docker Compose profile.
+
+| Service | Profile | Purpose |
+| --- | --- | --- |
+| `valkey` | core | queue for the worker, cache/broker for Faraday |
+| `trivy`, `osv-scanner`, `gitleaks` | core | scanner containers (idle until `docker exec`) |
+| `arq-worker` | core | runs scans (cron + queue); has Python, Node and the Docker CLI |
+| `faraday`, `faraday-db`, `faraday-worker` | `faraday` | Faraday ticket tracker |
+| `sonarqube`, `db` | `sonarqube` | SonarQube server for SAST |
+| `dependency-check` | `dependency-check` | OWASP Dependency-Check (NVD) |
+| `zap` | `zap` | OWASP ZAP daemon for DAST |
+| `mcp-server` | `mcp` | MCP server |
+| `reports-server` | `reports` | nginx serving raw reports |
+| `registry` | `registry` | local container registry |
+
+| Setup | `COMPOSE_PROFILES` | RAM |
+| --- | --- | --- |
+| Lite with Faraday | `faraday,mcp` | ~3 GB |
+| GitHub Issues / external DefectDojo only | `mcp` | ~1.5 GB |
+| Full | `faraday,sonarqube,dependency-check,zap,mcp,reports` | 8-16 GB |
+
+Keep `global.scanners` in `config/repositories.yaml` in line with the
+profiles - scanners that are not installed are skipped.
+
+```bash
+make up-lite / make up-full      # local presets
+make up-local                    # local, profiles from COMPOSE_PROFILES in .env.local
+make up-prod                     # production overlay, profiles from .env.prod
+make down-local / make down-prod / make status / make logs
+```
+
+| Compose file | Content |
+| --- | --- |
+| `docker-compose.yml` | services, images, environment, volumes, health checks - no ports/restart policies |
+| `docker-compose.local.yml` | port mappings, `restart: unless-stopped` |
+| `docker-compose.prod.yml` | `restart: always`, memory limits, ports on `127.0.0.1` only, fixed subnet (`DEVSECOPS_SUBNET`) |
+
+Host-specific settings (e.g. `build.network: host` behind a TLS-inspecting
+proxy, `SONAR_CORE_SERVERBASEURL`) belong in an extra overlay such as
+`docker-compose.override.yml`. Corporate root CAs for TLS inspection go into
+[deployment/certs/](deployment/certs/README.md); every image built here trusts them.
+
+## Configuration
+
+Two files:
+
+- **`.env.local` / `.env.prod`** (from [.env.example](.env.example)) - secrets,
+  URLs, profiles, image names. Git-ignored.
+- **[config/repositories.yaml](config/repositories.yaml)** - repositories,
+  installed scanners, trackers, quality gates, schedules, notifications. The
+  shipped file documents every option with examples.
+
+### Repositories
+
+```yaml
+repositories:
+  my_app:
+    name: my-app                              # clone/report directory, SonarQube project
+    url: https://github.com/my-org/my-app     # HTTPS or SSH
+    branch: main
+    trackers: [github, faraday]               # default: trackers.default
+    scan_types: [trivy, osv, gitleaks, zap]   # default: all installed scanners
+    deployments:                              # targets for ZAP
+      - { name: Test, url: https://my-app-test.example.com, zap_scan_type: baseline }
+  my_service:
+    name: my-service
+    url: https://devops.example.com/DefaultCollection/MyProject/my-service
+    provider: azure_devops                    # needed for self-hosted servers
+    token_env: MY_SERVICE_PAT                 # own token variable
+    trackers: [defectdojo]
+    quality_gate: strict
+    schedule: "0 3 * * 1-5"                   # cron, UTC
+```
+
+| Provider | Detected from | Default token variable | Notes |
+| --- | --- | --- | --- |
+| `github` | `github.com` | `GITHUB_TOKEN` | GitHub Enterprise: set `provider: github` |
+| `gitlab` | `gitlab.com` | `GITLAB_TOKEN` | self-managed: set `provider: gitlab` |
+| `azure_devops` | `dev.azure.com`, `*.visualstudio.com`, `/_git/` in the URL | `AZURE_DEVOPS_PAT` | `https://server/Collection/Project` -> repo named like the project |
+| `generic` | everything else | `GIT_TOKEN` (+ `GIT_USERNAME`) | Gitea, Bitbucket, ... |
+
+Tokens are sent as an HTTP header, never as part of the URL. Public
+repositories need no token; SSH URLs use the SSH setup of the worker.
+Variables named in `token_env` must be added to the `arq-worker` and
+`mcp-server` environment (e.g. in an override file).
+
+### Most important environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `COMPOSE_PROFILES` | optional components (see above) |
+| `IMAGE_PREFIX` / `IMAGE_TAG` | names of the images built here (default `codeanalytics/<name>:latest`) |
+| `REDIS_PASSWORD` | required - Valkey password |
+| `AZURE_DEVOPS_PAT`, `GITHUB_TOKEN`, `GITLAB_TOKEN`, `GIT_TOKEN`/`GIT_USERNAME` | clone credentials |
+| `FARADAY_PASSWORD` / `FARADAY_API_KEY` | Faraday access (`FARADAY_CONTAINER_URL` for an external server) |
+| `GITHUB_ISSUES_TOKEN`, `GITHUB_API_URL` | GitHub Issues tracker |
+| `DEFECTDOJO_URL`, `DEFECTDOJO_API_KEY` | DefectDojo tracker |
+| `SONAR_TOKEN`, `SONAR_HOST_URL` | SonarQube |
+| `NVD_API_KEY`, `DC_*` | Dependency-Check data source |
+| `ZAP_API_KEY`, `ZAP_AUTH_*` | ZAP API key, optional Entra ID login for authenticated scans |
+| `MCP_*` | MCP server (see below) |
+| `NOTIFY_WEBHOOK_TYPE`, `TEAMS_WEBHOOK_URL`, `SLACK_WEBHOOK_URL` | notifications |
+
+## Ticket trackers
+
+Set globally under `trackers.default` and per repository with `trackers`.
+Several trackers can be combined; the **first** one is the tracker the MCP
+server reads and changes.
+
+| | Faraday | GitHub Issues | DefectDojo |
+| --- | --- | --- | --- |
+| One ticket store per | repository (workspace) | repository (issues of `github_repository`, default: the scanned repo) | repository (product) |
+| Recognition | dedup key in the description | label `codeanalytics` + hidden marker | `unique_id_from_tool` |
+| Fixed | closed, resolution `auto-closed: ...` | closed as *completed*, label `codeanalytics: auto-closed` | inactive + mitigated, tag `codeanalytics-auto-closed` |
+| Accepted risk | status `risk-accepted` | closed as *not planned* | risk accepted / false positive / out of scope |
+| Closed by a person but still reported | reopened with resolution `Recheck: ...` | reopened, label `codeanalytics: recheck` + comment | reopened, tag `codeanalytics-recheck` + note |
+| Filters | - | `min_severity` (default `high`), `tools`, `max_new_issues_per_run` | `min_severity`, `tools`, `max_new_findings_per_run` |
+
+All trackers only close tickets of scanners that ran completely in the
+current scan - a failing scanner never closes its tickets.
+
+**GitHub Issues** needs a fine-grained token with *Issues: read and write* and
+*Metadata: read* (`GITHUB_ISSUES_TOKEN`, falls back to `GITHUB_TOKEN`). The
+tracker refuses public repositories - issues there would disclose
+vulnerabilities - unless `trackers.github.allow_public_repositories: true`.
+Use a private `github_repository` to collect the tickets of public projects.
+It respects GitHub's rate limits (`request_delay_seconds`, `Retry-After`).
+
+**DefectDojo** needs `DEFECTDOJO_URL` and an API v2 key of a user who may
+create products in the configured product type. CodeAnalytics creates
+product type, product, engagement and a test "CodeAnalytics" on the first
+sync and maintains the findings itself, independent of DefectDojo's
+deduplication settings.
+
+**Faraday** additionally migrates single-tool CVE tickets to incident tickets
+and keeps tickets when only the line number of a finding changes.
+
+```bash
+python scripts/scan.py --project my_app --import-only   # re-sync existing reports
+python scripts/import_to_faraday.py --workspace my-app --reports-dir reports/my-app
+```
+
+## Scanning
+
+All entry points use the same flow (`scripts/scan.py`): clone/pull -> scanners
+-> SonarQube -> ticket sync -> quality gate -> notifications.
+
+```bash
+make scan REPO=my_app                                # default scanners
+make scan REPO=my_app SCANNERS="trivy gitleaks"      # selected scanners
+make scan REPO=my_app ARGS="--skip-clone --fail-on-gate"
+make scan-list / make scan-interactive
+make worker-enqueue REPO=my_app                      # via the worker queue
+```
+
+Inside Docker use `docker exec arq_worker python scripts/scan.py ...`; the
+`make scan` targets run on the host (`make install` first).
+
+Exit codes: `0` ok, `1` scan or ticket sync failed, `2` quality gate failed
+(with `--fail-on-gate`).
+
+**Schedules:** the ARQ worker registers one cron job per enabled repository
+(5-field cron, UTC): `schedule` on the repository, else
+`schedule.custom_schedules.<key>`, else `schedule.default`. After changing
+schedules or `enabled`, restart the worker (or MCP `restart_worker`). Every
+run (cron, queue, MCP) is recorded with status, commit, ticket statistics,
+quality gate and log under `data/scan_runs/`.
+
+**Deduplication and CVE incidents:** every finding has a dedup key (tool,
+rule/vulnerability ID, file, line). Trivy, OSV and Dependency-Check often
+report the same vulnerability under CVE, GHSA or PYSEC IDs; they are merged
+into one ticket per incident (advisory incl. aliases + lockfile + package +
+version), e.g. `[Trivy][OSV] CVE-2026-12345: libfoo 1.2.3 (backend/uv.lock)`.
+
+**Secrets:** Gitleaks runs with `--redact` and secrets are masked again when
+tickets are created - tickets, reports and the MCP server never contain them.
+
+**Quality gates** (`quality_gates` in the config) count the open findings per
+severity, accepted risks excluded. Results appear in the scan output, the run
+history and the MCP overview.
+
+**Notifications** (`notifications` in the config): webhooks to Teams or Slack
+on failures, failed quality gates, new critical findings or every run.
+
+### Scanner notes
+
+| Scanner | Configuration | Notes |
+| --- | --- | --- |
+| Trivy | `scanners/trivy/config/trivy.yaml` | also scans every image referenced by the repository; private registries: `deployment/trivy/README.md` |
+| OSV-Scanner | `scanners/osv/config/osv-scanner.toml` | exact, lockfile based |
+| Dependency-Check | `scanners/dependency-check/config/suppressions.xml` | NVD based, finds vendored libraries; justify every suppression |
+| Gitleaks | `scanners/gitleaks/config/gitleaks.toml` | extends the default rules |
+| SonarQube | `scanners/sonar/conf/sonar-project.properties` | needs `SONAR_TOKEN` |
+| Unused deps | - | `requirements.txt` or `pyproject.toml`, `package.json` |
+| ZAP | `deployments` per repository | `zap_scan_type`: `baseline` (spider), `full`/`api` (spider + active scan); only scan systems you are allowed to test |
+
+Dependency-Check chooses its NVD source automatically: `DC_NVD_DATAFEED` (own
+mirror) > `NVD_API_KEY` (NVD API) > the official data feed mirror of the
+project. *This product uses the NVD API but is not endorsed or certified by
+the NVD.*
+
+## MCP server
+
+`scripts/mcp_server/` exposes the platform via the
+[Model Context Protocol](https://modelcontextprotocol.io/) (streamable HTTP,
+stateless JSON responses, or stdio).
+
+| Area | Tools |
+| --- | --- |
+| Repositories | `list_repositories`, `get_repository`, `list_remote_branches`, `add_repository`, `add_branch`, `update_repository`, `remove_repository` |
+| Scan runs | `start_scan`, `list_scan_runs`, `get_scan_run`, `get_scan_log`, `cancel_scan`, `get_system_status`, `restart_worker` |
+| Reports | `list_reports`, `get_report_findings`, `compare_reports` |
+| Tickets | `get_security_overview`, `get_finding_changes`, `list_findings`, `get_finding`, `set_finding_status`, `update_finding`, `add_finding_comment` |
+
+Filters: date (`"7d"`, `"24h"`, `"today"`, `"2026-11-01"`, ISO), severity,
+tool, status, CVE, file and free text; `list_findings(group_by="cve")` groups
+by CVE. Ticket tools work with the first tracker of the repository; ticket IDs
+are tracker IDs (Faraday vuln ID, issue number, DefectDojo finding ID).
+Repository changes are written line by line into `config/repositories.yaml`
+(comments preserved, verified by re-parsing, backup `repositories.yaml.bak`).
+
+**SonarQube and AI:** the license of SonarQube's analyzers forbids processing
+their results with external AI (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#sonarqube-analyzers-and-ai-clients)).
+`MCP_EXCLUDED_TOOLS` (default `sonarqube`) hides those findings completely
+from the MCP server - tickets, reports, counts and comments.
+
+### Security
+
+| Layer | Measures |
+| --- | --- |
+| Network | own vHost behind your reverse proxy ([deployment/proxy](deployment/proxy)), restricted to `ADMIN_CIDR`, only `/mcp`, rate/connection limits, strict headers; no host port in production |
+| Authentication | personal bearer tokens, stored as SHA-256 hashes (`data/mcp_tokens.json`, 0600), expiry, instant revocation; client IP locked for 15 min after 10 failed guesses |
+| Authorization | roles per token: `read`, `triage` (+ ticket changes, start/cancel scans), `admin` (+ repository configuration, worker restart) |
+| Audit | every tool call with user, token ID, IP, arguments and status in `data/mcp_audit.log` |
+| Protocol | Host header check (DNS rebinding), browser `Origin` rejected, body <= 1 MiB |
+| Container | non-root, read-only file system, no Docker socket, no capabilities, `no-new-privileges`; privileged actions are delegated to the worker via the queue |
+
+### Operation
+
+```bash
+make mcp-up                                             # start (profile mcp)
+make mcp-token-create NAME=jane.doe ROLE=triage DAYS=90 # token is shown once
+make mcp-token-list / make mcp-token-revoke ID=<id|name> / make mcp-audit
+```
+
+`MCP_AUTH_TOKEN` is an optional bootstrap token with the admin role; clear it
+once personal tokens exist. To publish the server through an nginx reverse
+proxy attached to `devsecops-net`:
+
+```bash
+MCP_DOMAIN=mcp.example.com ADMIN_CIDR=10.0.0.0/8 \
+PROXY_CONTAINER=reverse-proxy PROXY_CONF_DIR=/srv/proxy/conf.d \
+sh deployment/proxy/install-mcp-vhost.sh      # renders, nginx -t, graceful reload
+```
+
+Then set `MCP_PUBLIC_HOST` and `MCP_TRUSTED_PROXIES` and create the DNS record.
+
+| Variable | Meaning |
+| --- | --- |
+| `MCP_AUTH_TOKEN` | optional bootstrap token (admin, >= 32 characters) |
+| `MCP_UID` / `MCP_GID` | runtime user (owner of `config/` and `data/`) |
+| `MCP_PUBLIC_HOST` | public host name for the Host header check |
+| `MCP_TRUSTED_PROXIES` | proxies (name/CIDR) whose `X-Real-IP` is trusted |
+| `MCP_EXCLUDED_TOOLS` | tools hidden from AI clients (default `sonarqube`, `none` = all visible) |
+| `MCP_PORT` | local only: host port |
+| `MCP_CACHE_TTL` / `MCP_CACHE_MAX_AGE` | ticket cache: fresh up to 300 s, background refresh up to 1800 s |
+
+### Connecting clients
+
+VS Code (`.vscode/mcp.json`):
+
+```json
+{
+  "servers": {
+    "codeanalytics": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${input:codeanalytics-mcp-token}" }
+    }
+  },
+  "inputs": [
+    { "id": "codeanalytics-mcp-token", "type": "promptString", "password": true,
+      "description": "Personal CodeAnalytics MCP token" }
+  ]
+}
+```
+
+Claude Code:
+
+```bash
+claude mcp add --transport http codeanalytics https://mcp.example.com/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+Admins with SSH access can also use stdio through the running container
+(roles and audit do not apply):
+
+```json
+{ "servers": { "codeanalytics": { "type": "stdio", "command": "ssh",
+  "args": ["<server>", "docker", "exec", "-i", "mcp_server",
+           "python", "-m", "scripts.mcp_server", "--transport", "stdio"] } } }
+```
+
+## Operations
+
+**Docker socket:** the worker controls the scanner containers through the
+Docker socket, which is equivalent to root access on the host. Run
+CodeAnalytics on a dedicated host or VM; the MCP server deliberately has no
+socket access.
+
+**Troubleshooting**
+
+```bash
+sudo sysctl -w vm.max_map_count=262144     # SonarQube (Elasticsearch) does not start
+make logs-sonar / make logs-faraday / make status
+make down-clean                            # WARNING: deletes all volumes
+```
+
+An existing `faraday_data` volume from an older root-based Faraday image needs
+its owner changed once:
+`docker run --rm -v <project>_faraday_data:/d alpine chown -R 1000:1000 /d`.
+
+## Development and releases
+
+```bash
+make install-dev     # uv sync --frozen --all-extras
+make lint            # ruff + pylint
+make test            # pytest
+make format          # black
+make lock            # update uv.lock after changing pyproject.toml
+```
+
+| Path | Content |
+| --- | --- |
+| `scripts/scan.py` | orchestration and CLI |
+| `scripts/scanners.py` | one runner per scanner |
+| `scripts/findings.py` | report parsers, dedup keys, CVE incident merging |
+| `scripts/trackers/` | Faraday, GitHub Issues, DefectDojo and the shared sync engine |
+| `scripts/git_providers.py` | clone URLs and credentials per provider |
+| `scripts/mcp_server/` | MCP server |
+| `scripts/arq_worker.py`, `scripts/scan_runs.py` | worker, cron jobs, run history |
+
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs lint, tests,
+Compose validation and builds every image without pushing. Images are
+published to GHCR only by the **manual** workflow
+[release.yml](.github/workflows/release.yml); use them with
+`IMAGE_PREFIX=ghcr.io/<owner>/codeanalytics IMAGE_TAG=<version>`. See
+[CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
+[SECURITY.md](SECURITY.md).
+
+## License
+
+Copyright 2026 Michael Hofbeck. Licensed under the Apache License, Version 2.0
+- see [LICENSE](LICENSE) and [NOTICE](NOTICE). Integrated tools and container
+images are licensed separately - see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

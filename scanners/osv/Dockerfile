@@ -1,0 +1,47 @@
+# =============================================================================
+# OSV Scanner Container
+# =============================================================================
+# The version must match the osv-scanner service in docker-compose.yml.
+# osv-scanner v2.4.0 requires Go >= 1.26.4.
+FROM golang:1.26-alpine AS builder
+
+# Corporate root CAs in the builder too: without them "go install" fails
+# behind a proxy with TLS inspection when downloading from proxy.golang.org.
+COPY deployment/certs/ /usr/local/share/ca-certificates/
+RUN apk add --no-cache ca-certificates && update-ca-certificates
+
+RUN go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.4.0
+
+# Final Image
+FROM alpine:3.22
+
+LABEL maintainer="DevSecOps Team"
+LABEL description="Google OSV Scanner v2 for dependency CVE scans"
+
+# apk upgrade fetches the security patches frozen by the base image tag.
+# The scanner runs unprivileged: it only reads the read-only mounted
+# /scan; scan.py writes the report on the host side from stdout.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates \
+    && addgroup -S osv \
+    && adduser -S -G osv -h /scanner osv
+
+# Corporate root CAs (see deployment/certs/README.md). Without them the lookup
+# against api.osv.dev behind a proxy with TLS inspection fails with
+# "x509: certificate signed by unknown authority" - the scan then produces no
+# report at all. No *.crt files = no effect.
+COPY deployment/certs/ /usr/local/share/ca-certificates/
+RUN update-ca-certificates
+
+# Same path as in the upstream image: scripts/scan.py calls /osv-scanner directly.
+COPY --from=builder /go/bin/osv-scanner /osv-scanner
+
+COPY scanners/osv/config/ /scanner/config/
+
+RUN /osv-scanner --version
+
+WORKDIR /scanner
+USER osv
+
+ENTRYPOINT ["/osv-scanner"]
+CMD ["--help"]

@@ -1,0 +1,596 @@
+# ==============================================================================
+# DevSecOps Pipeline - Docker Compose base configuration
+# ==============================================================================
+# Contains all service definitions that are environment-independent (images,
+# build contexts, environment variables, volumes, healthchecks, networks).
+#
+# Host port mappings, restart policies and resource limits are deliberately NOT
+# defined here but in the overlay files docker-compose.local.yml
+# (development) and docker-compose.prod.yml (production) - see there.
+#
+# Usage (NOT directly, always combine with an overlay):
+#   docker compose --env-file .env.local -f docker-compose.yml -f docker-compose.local.yml up -d
+#   docker compose --env-file .env.prod  -f docker-compose.yml -f docker-compose.prod.yml  up -d
+#
+# Shortcut via Makefile:
+#   make up-local / make up-prod      (profiles from COMPOSE_PROFILES)
+#   make up-lite / make up-full       (preset profile combinations)
+#
+# Services without a profile always run (the core):
+#   valkey, trivy, osv-scanner, gitleaks, arq-worker
+# Optional components are switched on with profiles (COMPOSE_PROFILES):
+#   faraday           Faraday ticket tracker (+ its database and worker)
+#   sonarqube         SonarQube server (+ database) for SAST
+#   dependency-check  OWASP Dependency-Check
+#   zap               OWASP ZAP for DAST against configured deployments
+#   mcp               MCP server for AI clients
+#   reports           nginx serving the raw reports
+#   registry          local container registry
+# Lite setup:  COMPOSE_PROFILES=faraday,mcp     (or just "mcp" with GitHub Issues)
+# Full setup:  COMPOSE_PROFILES=faraday,sonarqube,dependency-check,zap,mcp,reports
+#
+# ==============================================================================
+
+services:
+  # ============================================================================
+  # Database Services
+  # ============================================================================
+
+  # PostgreSQL for SonarQube
+  db:
+    image: postgres:16-alpine
+    container_name: sonarqube_db
+    profiles:
+      - sonarqube
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sonar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sonar}
+      POSTGRES_DB: ${POSTGRES_DB:-sonar}
+    volumes:
+      - postgresql_data:/var/lib/postgresql/data
+    networks:
+      - devsecops-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sonar}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # PostgreSQL for Faraday
+  faraday-db:
+    image: postgres:16-alpine
+    container_name: faraday_db
+    profiles:
+      - faraday
+    environment:
+      POSTGRES_USER: ${FARADAY_DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${FARADAY_DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${FARADAY_DB_NAME:-faraday}
+    volumes:
+      - faraday_postgres:/var/lib/postgresql/data
+    networks:
+      - devsecops-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${FARADAY_DB_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================================
+  # SonarQube - SAST / Code Quality
+  # ============================================================================
+
+  sonarqube:
+    build:
+      context: .
+      dockerfile: ./deployment/sonarqube/Dockerfile
+    image: ${IMAGE_PREFIX:-codeanalytics}/sonarqube:26.7.0.124771-community
+    container_name: sonarqube
+    profiles:
+      - sonarqube
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SONAR_JDBC_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-sonar}
+      SONAR_JDBC_USERNAME: ${POSTGRES_USER:-sonar}
+      SONAR_JDBC_PASSWORD: ${POSTGRES_PASSWORD:-sonar}
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_extensions:/opt/sonarqube/extensions
+      - sonarqube_logs:/opt/sonarqube/logs
+    networks:
+      - devsecops-net
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9000/api/system/status || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  # ============================================================================
+  # Sonar-Scanner-CLI (build only) - patched upstream image
+  # ============================================================================
+  # scan.py starts the scanner via "docker run" (image from
+  # SONAR_SCANNER_IMAGE); this service is never started as a container. Build:
+  #   docker compose --profile build-only build sonar-scanner
+
+  sonar-scanner:
+    build:
+      context: .
+      dockerfile: ./scanners/sonar-scanner/Dockerfile
+    image: ${IMAGE_PREFIX:-codeanalytics}/sonar-scanner-cli:${IMAGE_TAG:-latest}
+    profiles:
+      - build-only
+
+  # ============================================================================
+  # Faraday - Security Dashboard
+  # ============================================================================
+
+  # Valkey: BSD-licensed, protocol-compatible Redis fork (Linux Foundation).
+  # Broker/backend for Faraday's Celery, session store of the Faraday web UI
+  # and job queue of the arq-worker. The variable names REDIS_PASSWORD/REDIS_URL
+  # and the redis:// URL scheme stay because Faraday expects them; the
+  # aliases keep older configurations (e.g. Faraday's server.ini) valid.
+  valkey:
+    image: valkey/valkey:9.1-alpine
+    container_name: valkey
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is not set - see .env.example}
+      # valkey-cli reads the password from VALKEYCLI_AUTH itself, so the
+      # healthcheck exposes it neither in the process list nor in the log.
+      VALKEYCLI_AUTH: ${REDIS_PASSWORD}
+    # $$ prevents interpolation by Compose - the password thus ends up only
+    # in the container env and not additionally in the rendered command.
+    command: ["sh", "-c", "exec valkey-server --requirepass \"$$REDIS_PASSWORD\""]
+    networks:
+      devsecops-net:
+        aliases:
+          - faraday-redis
+          - redis
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  faraday:
+    build:
+      context: ./deployment/faraday
+    image: ${IMAGE_PREFIX:-codeanalytics}/faraday:5.22.0
+    container_name: faraday_server
+    profiles:
+      - faraday
+    entrypoint: /entrypoint.sh
+    depends_on:
+      faraday-db:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    environment:
+      PGSQL_HOST: faraday-db
+      PGSQL_DBNAME: ${FARADAY_DB_NAME:-faraday}
+      PGSQL_USER: ${FARADAY_DB_USER:-postgres}
+      PGSQL_PASSWD: ${FARADAY_DB_PASSWORD:-postgres}
+      REDIS_SERVER: valkey
+      # Faraday has no separate option for a Redis password, it must be part
+      # of the URL in server.ini - see deployment/faraday/Dockerfile.
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is not set - see .env.example}@valkey:6379/0
+      FARADAY_PASSWORD: ${FARADAY_PASSWORD:-changeme_faraday_2024}
+      FQDN: ${FARADAY_FQDN:-localhost}
+    volumes:
+      - faraday_data:/home/faraday/.faraday
+    networks:
+      - devsecops-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:5985/_api/config || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+
+  # Faraday Celery Worker (debouncer/pipelines - see Faraday changelog 5.20.0)
+  faraday-worker:
+    image: ${IMAGE_PREFIX:-codeanalytics}/faraday:5.22.0
+    container_name: faraday_worker
+    profiles:
+      - faraday
+    # The watchdog restarts the worker if it leaks sockets.
+    command: ["/worker-watchdog.sh"]
+    depends_on:
+      faraday:
+        condition: service_healthy
+    environment:
+      PGSQL_HOST: faraday-db
+      PGSQL_DBNAME: ${FARADAY_DB_NAME:-faraday}
+      PGSQL_USER: ${FARADAY_DB_USER:-postgres}
+      PGSQL_PASSWD: ${FARADAY_DB_PASSWORD:-postgres}
+      REDIS_SERVER: valkey
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is not set - see .env.example}@valkey:6379/0
+      # The entrypoint also generates faraday_swagger.json in the shared volume
+      # here - without FQDN the worker overwrites the server URL with "https://".
+      FQDN: ${FARADAY_FQDN:-localhost}
+    volumes:
+      - faraday_data:/home/faraday/.faraday
+    networks:
+      - devsecops-net
+    # The Celery main process leaked Redis sockets (CLOSE_WAIT) and hit
+    # "Too many open files" at 1024 FDs. Generous limit as a buffer; the
+    # watchdog kicks in well before that (WORKER_MAX_FDS).
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+
+  # ============================================================================
+  # Trivy - Container & IaC Scanner
+  # ============================================================================
+
+  trivy:
+    build:
+      context: ./scanners/trivy
+      dockerfile: Dockerfile
+    image: ${IMAGE_PREFIX:-codeanalytics}/trivy-scanner:${IMAGE_TAG:-latest}
+    container_name: trivy_scanner
+    environment:
+      TRIVY_SEVERITY: ${TRIVY_SEVERITY:-CRITICAL,HIGH,MEDIUM}
+    volumes:
+      - ./reports:/reports
+      - ./repos:/scan:ro
+      - trivy_cache:/root/.cache/trivy
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Credentials for private registries (dhi.io, registry.example.com)
+      # during image scans - config.json is gitignored, see deployment/trivy/README.md
+      - ./deployment/trivy/docker:/root/.docker:ro
+    networks:
+      - devsecops-net
+    entrypoint: ["tail", "-f", "/dev/null"]
+
+  # ============================================================================
+  # OSV Scanner - Dependency CVE Scanner
+  # ============================================================================
+
+  osv-scanner:
+    build:
+      # Context is the repo root so that deployment/certs/ (corporate root CAs
+      # for networks with TLS inspection) can be copied into the image.
+      context: .
+      dockerfile: ./scanners/osv/Dockerfile
+    image: ${IMAGE_PREFIX:-codeanalytics}/osv-scanner:${IMAGE_TAG:-latest}
+    container_name: osv_scanner
+    # Deliberately built locally instead of ghcr.io/google/osv-scanner: the
+    # upstream image runs as root and carries 58 CVEs (1 critical + 5 high in
+    # stdlib alone, plus git/expat/c-ares). Our build gets down to 13
+    # (0 critical) and runs as USER osv. Bump the version in the Dockerfile
+    # when updating.
+    volumes:
+      - ./reports:/reports
+      - ./repos:/scan:ro
+      # Corporate root CAs at runtime (see deployment/certs/README.md).
+      # In addition to the system bundle, Go reads every file in SSL_CERT_DIR,
+      # so this works without rebuilding the image. Without the CAs the lookup
+      # against api.osv.dev fails behind TLS inspection with
+      # "x509: certificate signed by unknown authority".
+      - ./deployment/certs:/certs:ro
+    environment:
+      SSL_CERT_DIR: /certs
+    networks:
+      - devsecops-net
+    entrypoint: ["tail", "-f", "/dev/null"]
+
+  # ============================================================================
+  # OWASP Dependency-Check - SCA / CVE Scanner (NVD-based)
+  # ============================================================================
+  # Complements the OSV scanner: matches artifacts against the NVD via
+  # CPE/package URL and thus also finds vendored binaries/JARs without a lockfile
+  # entry. The NVD cache lives in the named volume dependency_check_data -
+  # without it every scan would download the complete CVE database again.
+
+  dependency-check:
+    build:
+      # Context is the repo root so that deployment/certs/ (corporate root CAs
+      # for networks with TLS inspection) can be copied into the image.
+      context: .
+      dockerfile: ./scanners/dependency-check/Dockerfile
+    image: ${IMAGE_PREFIX:-codeanalytics}/dependency-check-scanner:${IMAGE_TAG:-latest}
+    container_name: dependency_check_scanner
+    profiles:
+      - dependency-check
+    environment:
+      # With an API key the fast NVD REST API is used (the key is free:
+      # https://nvd.nist.gov/developers/request-an-api-key). Without a key the
+      # wrapper automatically falls back to the datafeed mirror - the REST API
+      # now rejects anonymous requests.
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      DC_NVD_DATAFEED: ${DC_NVD_DATAFEED:-}
+      DC_NO_UPDATE: ${DC_NO_UPDATE:-false}
+      DC_EXTRA_ARGS: ${DC_EXTRA_ARGS:-}
+    volumes:
+      - ./reports:/reports
+      - ./repos:/scan:ro
+      - ./scanners/dependency-check/config:/config:ro
+      - dependency_check_data:/usr/share/dependency-check/data
+    networks:
+      - devsecops-net
+    entrypoint: ["tail", "-f", "/dev/null"]
+
+  # ============================================================================
+  # Gitleaks - Secret Scanner
+  # ============================================================================
+
+  gitleaks:
+    build:
+      context: ./scanners/gitleaks
+      dockerfile: Dockerfile
+    image: ${IMAGE_PREFIX:-codeanalytics}/gitleaks-scanner:${IMAGE_TAG:-latest}
+    container_name: gitleaks_scanner
+    volumes:
+      - ./reports:/reports
+      - ./repos:/scan:ro
+      - ./scanners/gitleaks/config:/config:ro
+    networks:
+      - devsecops-net
+    entrypoint: ["tail", "-f", "/dev/null"]
+
+  # ============================================================================
+  # OWASP ZAP - DAST Scanner
+  # ============================================================================
+
+  zap:
+    build:
+      context: ./scanners/zap
+      dockerfile: Dockerfile
+    image: ${IMAGE_PREFIX:-codeanalytics}/zap-scanner:${IMAGE_TAG:-latest}
+    container_name: zap_scanner
+    profiles:
+      - zap
+    environment:
+      # Used by scanners/zap/scripts/zap_scan.py (run by scan.py via docker exec)
+      ZAP_API_KEY: ${ZAP_API_KEY:-zap-api-key-placeholder}
+      # Azure AD (Entra ID) ROPC auth - optional, see scanners/zap/scripts/zap_scan.py
+      ZAP_AUTH_TENANT_ID: ${ZAP_AUTH_TENANT_ID:-}
+      ZAP_AUTH_CLIENT_ID: ${ZAP_AUTH_CLIENT_ID:-}
+      ZAP_AUTH_SCOPE: ${ZAP_AUTH_SCOPE:-}
+      ZAP_AUTH_USERNAME: ${ZAP_AUTH_USERNAME:-}
+      ZAP_AUTH_PASSWORD: ${ZAP_AUTH_PASSWORD:-}
+    command:
+      - "-daemon"
+      - "-host"
+      - "0.0.0.0"
+      - "-port"
+      - "8080"
+      - "-config"
+      - "api.key=${ZAP_API_KEY:-zap-api-key-placeholder}"
+      - "-config"
+      - "api.addrs.addr.name=.*"
+      - "-config"
+      - "api.addrs.addr.regex=true"
+    volumes:
+      - ./reports:/zap/reports
+    networks:
+      - devsecops-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf 'http://localhost:8080/JSON/core/view/version/?apikey=${ZAP_API_KEY:-zap-api-key-placeholder}' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ============================================================================
+  # ARQ Worker - automatic, cron-driven scans per repository
+  # (scripts/arq_worker.py, configured via config/repositories.yaml)
+  # ============================================================================
+
+  arq-worker:
+    build:
+      context: .
+      dockerfile: ./deployment/pipeline/Dockerfile
+    image: ${IMAGE_PREFIX:-codeanalytics}/arq-worker:${IMAGE_TAG:-latest}
+    container_name: arq_worker
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      ARQ_REDIS_URL: ${ARQ_REDIS_URL:-redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is not set - see .env.example}@valkey:6379/1}
+      ARQ_MAX_JOBS: ${ARQ_MAX_JOBS:-3}
+      # 1800s cuts off a complete repo run midway, see the
+      # comment on ARQ_JOB_TIMEOUT in scripts/arq_worker.py.
+      ARQ_JOB_TIMEOUT: ${ARQ_JOB_TIMEOUT:-7200}
+      # Git hosting credentials (see config/repositories.yaml: provider/token_env)
+      AZURE_DEVOPS_PAT: ${AZURE_DEVOPS_PAT:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_API_URL: ${GITHUB_API_URL:-https://api.github.com}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      GIT_USERNAME: ${GIT_USERNAME:-}
+      GIT_TOKEN: ${GIT_TOKEN:-}
+      # Ticket trackers (see "trackers" in config/repositories.yaml)
+      # Inside the containers Faraday is reached via the Docker network.
+      FARADAY_URL: ${FARADAY_CONTAINER_URL:-http://faraday_server:5985}
+      FARADAY_USER: ${FARADAY_USER:-faraday}
+      FARADAY_PASSWORD: ${FARADAY_PASSWORD:-}
+      FARADAY_API_KEY: ${FARADAY_API_KEY:-}
+      GITHUB_ISSUES_TOKEN: ${GITHUB_ISSUES_TOKEN:-}
+      DEFECTDOJO_URL: ${DEFECTDOJO_URL:-}
+      DEFECTDOJO_API_KEY: ${DEFECTDOJO_API_KEY:-}
+      SONAR_HOST_URL: ${SONAR_HOST_URL:-http://sonarqube:9000}
+      SONAR_SCANNER_IMAGE: ${SONAR_SCANNER_IMAGE:-sonarsource/sonar-scanner-cli}
+      SONAR_TOKEN: ${SONAR_TOKEN:-}
+      TRIVY_SEVERITY: ${TRIVY_SEVERITY:-CRITICAL,HIGH,MEDIUM}
+      NOTIFY_WEBHOOK_TYPE: ${NOTIFY_WEBHOOK_TYPE:-}
+      TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      SCAN_WORKDIR: /repos
+      HOST_PROJECT_ROOT: ${HOST_PROJECT_ROOT:-}
+    volumes:
+      - ./:/workspace
+      - ./reports:/reports
+      - ./config:/workspace/config:ro
+      - ./repos:/repos
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - devsecops-net
+    working_dir: /workspace
+    command: ["arq", "scripts.arq_worker.WorkerSettings"]
+
+  # ============================================================================
+  # MCP server - AI interface (scripts/mcp_server, profile "mcp")
+  # ============================================================================
+  # Model Context Protocol over Streamable HTTP (port 8765, path /mcp).
+  # Publicly reachable only via the reverse proxy (deployment/proxy/); the
+  # container itself is deliberately minimally privileged:
+  #   - own slim image (deployment/mcp/Dockerfile), no Docker socket,
+  #     no root (MCP_UID/MCP_GID = owner of config/ and data/), no
+  #     capabilities, read-only root filesystem
+  #   - writable only config/ (repositories.yaml) and data/ (run history,
+  #     tokens, audit log); code, repos/ and reports/ read-only
+  #   - .env.prod and the rest of the project are not visible in the container
+  # Privileged actions (container status, worker restart, deleting repo
+  # data) are executed by the arq-worker via the Redis queue.
+  # Access: personal tokens (python -m scripts.mcp_server.auth, see
+  # README), optionally a bootstrap token MCP_AUTH_TOKEN.
+
+  mcp-server:
+    build:
+      context: .
+      dockerfile: ./deployment/mcp/Dockerfile
+    image: ${IMAGE_PREFIX:-codeanalytics}/mcp-server:${IMAGE_TAG:-latest}
+    container_name: mcp_server
+    user: "${MCP_UID:-1000}:${MCP_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      MCP_SCAN_EXECUTOR: arq
+      # Host header check (DNS rebinding) - requests with an Origin header
+      # (browsers) are rejected as well.
+      MCP_ALLOWED_HOSTS: ${MCP_PUBLIC_HOST:-mcp.example.com},localhost:*,127.0.0.1:*
+      MCP_ALLOWED_ORIGINS: ""
+      # X-Real-IP is accepted as the client address only from this proxy.
+      MCP_TRUSTED_PROXIES: ${MCP_TRUSTED_PROXIES:-reverse-proxy}
+      ARQ_REDIS_URL: ${ARQ_REDIS_URL:-redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is not set - see .env.example}@valkey:6379/1}
+      ARQ_JOB_TIMEOUT: ${ARQ_JOB_TIMEOUT:-7200}
+      # Git hosting credentials (see config/repositories.yaml: provider/token_env)
+      AZURE_DEVOPS_PAT: ${AZURE_DEVOPS_PAT:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_API_URL: ${GITHUB_API_URL:-https://api.github.com}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      GIT_USERNAME: ${GIT_USERNAME:-}
+      GIT_TOKEN: ${GIT_TOKEN:-}
+      # Ticket trackers (see "trackers" in config/repositories.yaml)
+      # Inside the containers Faraday is reached via the Docker network.
+      FARADAY_URL: ${FARADAY_CONTAINER_URL:-http://faraday_server:5985}
+      FARADAY_USER: ${FARADAY_USER:-faraday}
+      FARADAY_PASSWORD: ${FARADAY_PASSWORD:-}
+      FARADAY_API_KEY: ${FARADAY_API_KEY:-}
+      GITHUB_ISSUES_TOKEN: ${GITHUB_ISSUES_TOKEN:-}
+      DEFECTDOJO_URL: ${DEFECTDOJO_URL:-}
+      DEFECTDOJO_API_KEY: ${DEFECTDOJO_API_KEY:-}
+      # Findings of these tools are never shown to AI clients (comma-separated).
+      # Default: sonarqube - see THIRD_PARTY_NOTICES.md (SonarQube analyzers
+      # license). Set to "none" to show everything.
+      MCP_EXCLUDED_TOOLS: ${MCP_EXCLUDED_TOOLS:-sonarqube}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - ./scripts:/workspace/scripts:ro
+      - ./utils:/workspace/utils:ro
+      - ./config:/workspace/config
+      - ./data:/workspace/data
+      - ./reports:/workspace/reports:ro
+      - ./repos:/workspace/repos:ro
+    networks:
+      - devsecops-net
+    profiles:
+      - mcp
+    working_dir: /workspace
+    command: ["python", "-m", "scripts.mcp_server"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ============================================================================
+  # Local Container Registry
+  # ============================================================================
+
+  registry:
+    image: registry:2
+    container_name: local_registry
+    volumes:
+      - registry_data:/var/lib/registry
+    networks:
+      - devsecops-net
+    profiles:
+      - registry
+
+  # ============================================================================
+  # Reports Aggregator
+  # ============================================================================
+
+  reports-server:
+    build:
+      context: ./deployment/nginx
+    image: ${IMAGE_PREFIX:-codeanalytics}/reports-nginx:${IMAGE_TAG:-latest}
+    container_name: reports_server
+    volumes:
+      - ./reports:/usr/share/nginx/html:ro
+      - ./deployment/nginx/reports.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - devsecops-net
+    profiles:
+      - reports
+
+# ==============================================================================
+# Networks
+# ==============================================================================
+
+networks:
+  devsecops-net:
+    name: ${NETWORK_NAME:-devsecops-net}
+    driver: bridge
+
+# ==============================================================================
+# Volumes
+# ==============================================================================
+
+volumes:
+  # SonarQube
+  sonarqube_data:
+    driver: local
+  sonarqube_extensions:
+    driver: local
+  sonarqube_logs:
+    driver: local
+  postgresql_data:
+    driver: local
+
+  # Faraday
+  faraday_postgres:
+    driver: local
+  faraday_data:
+    driver: local
+
+  # Scanner Caches
+  trivy_cache:
+    driver: local
+  dependency_check_data:
+    driver: local
+
+  # Registry
+  registry_data:
+    driver: local

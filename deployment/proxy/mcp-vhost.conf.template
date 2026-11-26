@@ -1,0 +1,83 @@
+# =============================================================================
+# CodeAnalytics MCP server - nginx vHost for ${MCP_DOMAIN}
+# =============================================================================
+# Rendered by install-mcp-vhost.sh (envsubst replaces only ${MCP_DOMAIN},
+# ${ADMIN_CIDR}, ${TLS_CERT} and ${TLS_KEY}; nginx variables stay untouched).
+# The reverse proxy must be attached to the devsecops-net Docker network so it
+# can reach the container "mcp_server".
+#
+# Security concept (defense in depth, see also scripts/mcp_server/):
+#   - only from ADMIN_CIDR (set 0.0.0.0/0 to rely on tokens alone)
+#   - only the endpoint /mcp and only GET/POST/DELETE; everything else 404/403
+#   - own rate/connection limits, small request bodies
+#   - X-Real-IP is set hard (values sent by the client are overwritten) - the
+#     MCP server trusts it only from this proxy (MCP_TRUSTED_PROXIES)
+#   - authentication/roles/audit are done by the MCP server itself (bearer
+#     tokens); the Authorization header never appears in the access log
+#   - the upstream is resolved at runtime: if mcp_server is down the proxy
+#     still starts (other vHosts are not affected)
+# =============================================================================
+
+limit_req_zone  $binary_remote_addr zone=mcp:10m      rate=10r/s;
+limit_conn_zone $binary_remote_addr zone=mcp_conn:10m;
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${MCP_DOMAIN};
+
+    ssl_certificate     ${TLS_CERT};
+    ssl_certificate_key ${TLS_KEY};
+
+    add_header Strict-Transport-Security    "max-age=63072000; includeSubDomains" always;
+    add_header X-Content-Type-Options       "nosniff" always;
+    add_header X-Frame-Options              "DENY" always;
+    add_header Referrer-Policy              "no-referrer" always;
+    add_header Content-Security-Policy      "default-src 'none'; frame-ancestors 'none'" always;
+    add_header Cross-Origin-Resource-Policy "same-origin" always;
+    add_header Cache-Control                "no-store" always;
+
+    allow ${ADMIN_CIDR};
+    deny  all;
+
+    limit_req         zone=mcp burst=40 nodelay;
+    limit_req_status  429;
+    limit_conn        mcp_conn 20;
+    limit_conn_status 429;
+
+    client_max_body_size  1m;
+    client_body_timeout   30s;
+    client_header_timeout 15s;
+    send_timeout          60s;
+
+    location = /mcp {
+        limit_except GET POST DELETE { deny all; }
+
+        # Docker's embedded DNS
+        resolver 127.0.0.11 valid=30s ipv6=off;
+        set $mcp_upstream http://mcp_server:8765;
+        proxy_pass $mcp_upstream;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        # The vHost sets Cache-Control itself (no-store) - don't send it twice.
+        proxy_hide_header Cache-Control;
+
+        # Some responses are server-sent events - pass them through immediately.
+        proxy_buffering         off;
+        proxy_cache             off;
+        proxy_request_buffering on;
+        proxy_connect_timeout   5s;
+        proxy_send_timeout      60s;
+        proxy_read_timeout      3600s;
+    }
+
+    # No health check, no metadata, no other paths to the outside.
+    location / {
+        return 404;
+    }
+}

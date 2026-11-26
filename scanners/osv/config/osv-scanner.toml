@@ -1,0 +1,15 @@
+# OSV Scanner Configuration
+# Ignored packages/CVEs (known false positives)
+
+IgnoredVulns:
+  # Example of ignored vulnerabilities
+  # - id: GHSA-xxxx-xxxx-xxxx
+  #   reason: "False positive - not applicable to our configuration"
+  #   until: 2025-12-31
+
+# Lockfiles to scan explicitly
+# If empty, all supported lockfiles are detected
+Lockfiles: []
+
+# Exclude packages from the scan
+IgnoredPackages: []

@@ -1,0 +1,72 @@
+# ==============================================================================
+# Docker Compose Overlay - LOCAL DEVELOPMENT
+# ==============================================================================
+# Extends docker-compose.yml with host port mappings (for browsing/debugging)
+# and development-friendly restart policies. No resource limits, no
+# TLS termination - NOT intended for production use.
+#
+# Usage:
+#   docker compose --env-file .env.local -f docker-compose.yml -f docker-compose.local.yml up -d
+#   make up-local
+# ==============================================================================
+
+services:
+  db:
+    restart: unless-stopped
+    ports:
+      # For local debugging with an SQL client (e.g. DBeaver, psql)
+      - "127.0.0.1:5432:5432"
+
+  faraday-db:
+    restart: unless-stopped
+
+  sonarqube:
+    restart: unless-stopped
+    ports:
+      - "${SONARQUBE_PORT:-9001}:9000"
+
+  valkey:
+    restart: unless-stopped
+
+  faraday:
+    restart: unless-stopped
+    ports:
+      - "${FARADAY_PORT:-5985}:5985"
+
+  faraday-worker:
+    restart: unless-stopped
+
+  trivy:
+    restart: unless-stopped
+
+  osv-scanner:
+    restart: unless-stopped
+
+  dependency-check:
+    restart: unless-stopped
+
+  gitleaks:
+    restart: unless-stopped
+
+  zap:
+    restart: unless-stopped
+    ports:
+      - "${ZAP_PORT:-8090}:8080"
+
+  registry:
+    restart: unless-stopped
+    ports:
+      - "${REGISTRY_PORT:-5000}:5000"
+
+  reports-server:
+    restart: unless-stopped
+    ports:
+      - "8088:80"
+
+  arq-worker:
+    restart: unless-stopped
+
+  mcp-server:
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MCP_PORT:-8765}:8765"

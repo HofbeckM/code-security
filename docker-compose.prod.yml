@@ -1,0 +1,102 @@
+# ==============================================================================
+# Docker Compose overlay - PRODUCTION
+# ==============================================================================
+# Adds production settings to docker-compose.yml:
+#   - restart: always (instead of unless-stopped)
+#   - resource limits (a single service must not take down the host)
+#   - ports bound to 127.0.0.1 only (external access exclusively through a
+#     TLS-terminating reverse proxy, see deployment/proxy)
+#
+# Which optional profiles (faraday, sonarqube, mcp, ...) start automatically is
+# controlled via COMPOSE_PROFILES in .env.prod - see there.
+#
+# Usage:
+#   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d
+#   make up-prod
+# ==============================================================================
+
+services:
+  db:
+    restart: always
+    mem_limit: 512m
+    # No port publishing - reachable only internally (devsecops-net).
+
+  faraday-db:
+    restart: always
+    mem_limit: 512m
+
+  sonarqube:
+    restart: always
+    mem_limit: 2g
+    ports:
+      - "127.0.0.1:${SONARQUBE_PORT:-9001}:9000"
+
+  valkey:
+    restart: always
+    mem_limit: 256m
+
+  faraday:
+    restart: always
+    mem_limit: 1g
+    ports:
+      - "127.0.0.1:${FARADAY_PORT:-5985}:5985"
+
+  faraday-worker:
+    restart: always
+    mem_limit: 512m
+
+  trivy:
+    restart: always
+    mem_limit: 512m
+
+  osv-scanner:
+    restart: always
+    mem_limit: 512m
+
+  # Dependency-Check is a JVM application and keeps the NVD database in
+  # memory - below 2g the scan aborts with an OutOfMemoryError.
+  dependency-check:
+    restart: always
+    mem_limit: 2g
+
+  gitleaks:
+    restart: always
+    mem_limit: 256m
+
+  zap:
+    restart: always
+    mem_limit: 1g
+    ports:
+      - "127.0.0.1:${ZAP_PORT:-8090}:8080"
+
+  arq-worker:
+    restart: always
+    mem_limit: 1g
+
+  # No host port: reachable only through the reverse proxy in devsecops-net
+  # (see deployment/proxy) or via "docker exec -i" (stdio).
+  mcp-server:
+    restart: always
+    mem_limit: 512m
+
+  registry:
+    restart: always
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:${REGISTRY_PORT:-5000}:5000"
+
+  reports-server:
+    restart: always
+    mem_limit: 128m
+    ports:
+      - "127.0.0.1:8088:80"
+
+# Fixed subnet: host firewall rules (e.g. an egress allow-list for the scanner
+# containers) can then filter by source address.
+networks:
+  devsecops-net:
+    name: ${NETWORK_NAME:-devsecops-net}
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${DEVSECOPS_SUBNET:-172.30.64.0/24}

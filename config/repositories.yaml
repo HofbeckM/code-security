@@ -1,0 +1,166 @@
+# =============================================================================
+# CodeAnalytics - Repository Configuration
+# =============================================================================
+# Defines the repositories to scan, the installed scanners, the ticket
+# trackers and the quality gates.
+#
+# Repository fields:
+#   name                 display name = clone/report directory, SonarQube project
+#   url                  repository URL (HTTPS or SSH) - GitHub, GitLab, Azure
+#                        DevOps ("https://server/Collection/Project", "/_git/<repo>"
+#                        is appended) or any Git server
+#   provider             azure_devops | github | gitlab | generic
+#                        (default: detected from the URL, else global.default_provider)
+#   token_env            environment variable with the clone token (default per
+#                        provider: AZURE_DEVOPS_PAT, GITHUB_TOKEN, GITLAB_TOKEN,
+#                        GIT_TOKEN)
+#   branch               branch to scan (default: global.default_branch)
+#   enabled              scanned by the cron schedule and "scan all"
+#   scan_types           scanners for this repository (default: all installed)
+#   trackers             ticket trackers (default: trackers.default)
+#   faraday_workspace    Faraday workspace (default: name)
+#   github_repository    GitHub Issues target "owner/name" (default: the scanned
+#                        GitHub repository itself)
+#   defectdojo_product   DefectDojo product (default: name)
+#   deployments          URLs for DAST with OWASP ZAP (scan type "zap")
+#   schedule / quality_gate  per-repository overrides
+#
+# Repositories can also be added, changed and removed through the MCP server
+# (add_repository, update_repository, add_branch, remove_repository); those
+# tools keep the comments in this file intact.
+# =============================================================================
+
+# Global settings
+global:
+  default_branch: main
+  scan_interval_minutes: 60
+  max_parallel_scans: 3
+  clone_timeout_seconds: 300
+  scan_timeout_seconds: 1800
+  # Scanners available in this installation (match COMPOSE_PROFILES in the
+  # .env file: sonarqube, dependency_check and zap need their profiles).
+  scanners:
+    - trivy
+    - osv
+    - gitleaks
+    - unused_deps
+    # - dependency_check
+    # - sonarqube
+    # - zap
+  # Provider for URLs that cannot be detected (self-hosted servers)
+  default_provider: generic
+
+# Ticket trackers: where findings end up. Several can be combined per
+# repository; the first one is the tracker the MCP server works with.
+trackers:
+  default: [faraday]
+
+  # GitHub Issues - one issue per finding; token: GITHUB_ISSUES_TOKEN
+  github:
+    managed_label: codeanalytics
+    labels: [security]
+    # Only findings with at least this severity get a NEW issue
+    min_severity: high
+    # Limit the tools (empty = all), e.g. [trivy, osv, gitleaks]
+    tools: []
+    max_new_issues_per_run: 25
+    close_fixed: true
+    reopen: true
+    # Issues in public repositories would disclose vulnerabilities
+    allow_public_repositories: false
+    request_delay_seconds: 1.0
+
+  # DefectDojo - one product per repository; DEFECTDOJO_URL/DEFECTDOJO_API_KEY
+  defectdojo:
+    product_type: CodeAnalytics
+    engagement: CodeAnalytics
+    test_title: CodeAnalytics
+    min_severity: info
+    tools: []
+    max_new_findings_per_run: 0  # 0 = unlimited
+    close_fixed: true
+    reopen: true
+
+# Repository configurations
+repositories:
+  # Example: GitHub repository, findings as GitHub Issues and in Faraday
+  my_app:
+    name: "my-app"
+    url: "https://github.com/my-org/my-app"
+    branch: "main"
+    enabled: false
+    trackers:
+      - github
+      - faraday
+    scan_types:
+      - trivy             # Vulnerability Scanning
+      - gitleaks          # Secret Detection
+      - osv               # Dependency Vulnerabilities (OSV.dev)
+      - unused_deps       # Unused Dependencies & Dead Code
+      - zap               # DAST against the deployments
+    # Deployment URLs for DAST tests (scan type "zap")
+    deployments:
+      - name: "Test"
+        url: "https://my-app-test.example.com"
+        enabled: false
+        zap_scan_type: "baseline"  # baseline, full, api
+        authentication:
+          type: "none"  # none, basic, oauth, form
+
+  # Example: Azure DevOps Server, findings in DefectDojo, own schedule and gate
+  my_service:
+    name: "my-service"
+    url: "https://devops.example.com/DefaultCollection/MyProject/my-service"
+    provider: azure_devops
+    branch: "develop"
+    enabled: false
+    trackers:
+      - defectdojo
+    defectdojo_product: "My Service"
+    quality_gate: "strict"
+    schedule: "0 3 * * 1-5"
+
+  # Example: self-managed GitLab with a repository-specific token variable
+  my_library:
+    name: "my-library"
+    url: "https://gitlab.example.com/platform/my-library"
+    provider: gitlab
+    token_env: GITLAB_PLATFORM_TOKEN
+    enabled: false
+
+# Scan schedule (cron format)
+# Format: "minute hour day month weekday" (weekday: 0/7 = Sunday, 6 = Saturday)
+# The ARQ worker (scripts/arq_worker.py) registers one cron job per enabled
+# repository and runs the complete pipeline.
+# TIME ZONE: the containers run on UTC and arq evaluates the expression in
+# container time, so "0 12" means 12:00 UTC.
+schedule:
+  # Default: Saturdays at 12:00 UTC
+  default: "0 12 * * 6"
+
+  # Individual schedules per repository key
+  custom_schedules:
+    # my_app: "0 3 * * 1-5"  # Monday-Friday at 03:00 UTC
+
+# Quality gates: maximum open findings per severity (accepted risks do not
+# count). "scan.py --fail-on-gate" exits with code 2 if the gate fails.
+quality_gates:
+  default:
+    critical_max: 0
+    high_max: 5
+    medium_max: 20
+    low_max: 100
+
+  # Stricter gate for production applications
+  strict:
+    critical_max: 0
+    high_max: 0
+    medium_max: 10
+    low_max: 50
+
+# Webhook notifications (NOTIFY_WEBHOOK_TYPE + TEAMS_/SLACK_WEBHOOK_URL)
+notifications:
+  on_failure: true        # a scanner or the ticket sync failed
+  on_gate_failure: true   # quality gate failed
+  on_critical: true       # new critical findings
+  on_success: false

@@ -1,0 +1,18 @@
+CodeAnalytics
+Copyright 2026 Michael Hofbeck
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository contains only source code, configuration and build recipes
+(Dockerfiles). It does not contain or redistribute third-party container images
+or binaries. The images referenced or built from the Dockerfiles are subject to
+their own licenses - see THIRD_PARTY_NOTICES.md.
+
+This product uses the NVD API but is not endorsed or certified by the NVD.
+(OWASP Dependency-Check downloads vulnerability data from the National
+Vulnerability Database.)
+
+SonarQube, Faraday, DefectDojo, GitHub, GitLab, Azure DevOps, Trivy,
+OSV-Scanner, OWASP Dependency-Check, Gitleaks, ZAP, Valkey, PostgreSQL, nginx
+and Docker are trademarks or names of their respective owners and are used
+here only to identify the integrated tools and services.

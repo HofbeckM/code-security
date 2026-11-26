@@ -1,0 +1,81 @@
+# Publishes container images to the GitHub Container Registry.
+# Deliberately MANUAL ONLY (Actions -> Release images -> Run workflow): nothing
+# is published by pushes or tags. Images: ghcr.io/<owner>/codeanalytics/<name>
+# - use them with IMAGE_PREFIX=ghcr.io/<owner>/codeanalytics IMAGE_TAG=<version>.
+# Images based on third-party software keep their licenses (see
+# THIRD_PARTY_NOTICES.md); the patched Faraday image is a modified GPL-3.0 work
+# and therefore only published on request.
+name: Release images
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version tag, e.g. 1.0.0 (must match pyproject.toml)"
+        required: true
+      scanner_images:
+        description: "Also publish the scanner images (Trivy, OSV, Gitleaks, Dependency-Check, ZAP, SonarScanner)"
+        type: boolean
+        default: false
+      faraday_image:
+        description: "Also publish the patched Faraday image (GPL-3.0)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version must match pyproject.toml
+        run: |
+          grep -q "^version = \"${{ inputs.version }}\"$" pyproject.toml || {
+            echo "pyproject.toml has a different version"; exit 1; }
+      - id: matrix
+        name: Select images
+        run: |
+          images='[{"image":"arq-worker","context":".","dockerfile":"deployment/pipeline/Dockerfile"},{"image":"mcp-server","context":".","dockerfile":"deployment/mcp/Dockerfile"},{"image":"reports-nginx","context":"deployment/nginx","dockerfile":"deployment/nginx/Dockerfile"}'
+          if [ "${{ inputs.scanner_images }}" = "true" ]; then
+            images="$images"',{"image":"trivy-scanner","context":"scanners/trivy","dockerfile":"scanners/trivy/Dockerfile"},{"image":"osv-scanner","context":".","dockerfile":"scanners/osv/Dockerfile"},{"image":"gitleaks-scanner","context":"scanners/gitleaks","dockerfile":"scanners/gitleaks/Dockerfile"},{"image":"dependency-check-scanner","context":".","dockerfile":"scanners/dependency-check/Dockerfile"},{"image":"zap-scanner","context":"scanners/zap","dockerfile":"scanners/zap/Dockerfile"},{"image":"sonar-scanner-cli","context":".","dockerfile":"scanners/sonar-scanner/Dockerfile"}'
+          fi
+          if [ "${{ inputs.faraday_image }}" = "true" ]; then
+            images="$images"',{"image":"faraday","context":"deployment/faraday","dockerfile":"deployment/faraday/Dockerfile"}'
+          fi
+          echo "matrix={\"include\":$images]}" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/codeanalytics/${{ matrix.image }}
+          tags: |
+            type=raw,value=${{ inputs.version }}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.licenses=Apache-2.0
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

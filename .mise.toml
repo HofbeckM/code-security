@@ -1,0 +1,34 @@
+# =============================================================================
+# mise (https://mise.jdx.dev) - local toolchain management
+# =============================================================================
+# Pins the tool versions required for running the pipeline locally
+# (Python scripts) and for the Node.js part of the unused-deps scanner
+# (depcheck).
+#
+# Setup:
+#   mise trust
+#   mise install
+#
+# Running commands with the pinned toolchain (without changing the global
+# installation or venv activation):
+#   mise exec -- python scripts/scan.py --project my-app
+#   mise exec -- python scripts/interactive_scan.py
+#   mise exec -- make scan REPO=my-app SCANNERS="trivy gitleaks"
+#
+# Environment variables are deliberately NOT loaded here (see .env.local /
+# .env.prod) - mise only manages the tool versions, docker compose loads the
+# env files explicitly via --env-file.
+# =============================================================================
+
+[tools]
+python = "3.12"
+node = "22"
+uv = "0.13.10"
+
+# "mise exec -- python ..." (Makefile) uses the environment created by uv.
+[env]
+_.python.venv = { path = ".venv", create = false }
+
+[settings]
+# Reduces network traffic: only check on an explicit `mise install/upgrade`
+idiomatic_version_file_enable_tools = []

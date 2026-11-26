@@ -1,0 +1,152 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Docker: Start All Services",
+            "type": "shell",
+            "command": "make up-local",
+            "group": "build",
+            "presentation": {
+                "reveal": "always",
+                "panel": "new"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Docker: Start Full Setup",
+            "type": "shell",
+            "command": "make up-full",
+            "group": "build",
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Docker: Stop All",
+            "type": "shell",
+            "command": "make down-local",
+            "group": "build",
+            "problemMatcher": []
+        },
+        {
+            "label": "Docker: Build Images",
+            "type": "shell",
+            "command": "make build",
+            "group": "build",
+            "problemMatcher": []
+        },
+        {
+            "label": "Scan Repository",
+            "type": "shell",
+            "command": "mise exec -- python scripts/scan.py --project ${input:repoKey}",
+            "group": {
+                "kind": "test",
+                "isDefault": true
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "new"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Run Trivy Scan",
+            "type": "shell",
+            "command": "docker exec trivy_scanner trivy fs --severity CRITICAL,HIGH,MEDIUM /scan",
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "Run Gitleaks Scan",
+            "type": "shell",
+            "command": "docker exec gitleaks_scanner gitleaks detect --source /scan --no-git",
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "Run OSV Scan",
+            "type": "shell",
+            "command": "docker exec osv_scanner osv-scanner --recursive /scan",
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "Run Dependency-Check Scan",
+            "type": "shell",
+            "command": "docker exec dependency_check_scanner /scanner/run-scan.sh ${input:repoName}",
+            "group": "test",
+            "presentation": {
+                "reveal": "always",
+                "panel": "new"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Python: Install Dependencies",
+            "type": "shell",
+            "command": "mise exec -- uv sync --frozen --all-extras",
+            "group": "build",
+            "problemMatcher": []
+        },
+        {
+            "label": "Python: Format Code (Black)",
+            "type": "shell",
+            "command": "mise exec -- black .",
+            "group": "build",
+            "problemMatcher": []
+        },
+        {
+            "label": "Python: Run Tests",
+            "type": "shell",
+            "command": "mise exec -- pytest tests/ -v",
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "View SonarQube",
+            "type": "shell",
+            "command": "start http://localhost:9001",
+            "windows": {
+                "command": "start http://localhost:9001"
+            },
+            "linux": {
+                "command": "xdg-open http://localhost:9001"
+            },
+            "osx": {
+                "command": "open http://localhost:9001"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "View Faraday",
+            "type": "shell",
+            "command": "start http://localhost:5985",
+            "windows": {
+                "command": "start http://localhost:5985"
+            },
+            "linux": {
+                "command": "xdg-open http://localhost:5985"
+            },
+            "osx": {
+                "command": "open http://localhost:5985"
+            },
+            "problemMatcher": []
+        }
+    ],
+    "inputs": [
+        {
+            "id": "repoName",
+            "type": "promptString",
+            "description": "Repository directory name under repos/ (e.g. my-app)",
+            "default": "my-app"
+        },
+        {
+            "id": "repoKey",
+            "type": "promptString",
+            "description": "Repository key from config/repositories.yaml",
+            "default": "my_app"
+        }
+    ]
+}

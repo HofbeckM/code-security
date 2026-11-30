@@ -15,12 +15,16 @@ pipeline run with the testcenter, using the scanners as **local programs**
 | Caches | host directory (`AGENT_CACHE_HOST_DIR`): Trivy and OSV databases, NVD data, NuGet, npm |
 | Token | `AZP_TOKEN` only from the environment; no process a pipeline step can read has it in its environment (see below) |
 
-Image contents (all pinned by version and SHA256 in `agent/Dockerfile`, checked while building;
+Image contents (all pinned by version and SHA256 or SHA512 in `agent/Dockerfile`, checked while building;
 base image by digest): Azure Pipelines agent, Trivy, OSV-Scanner, Gitleaks, OWASP
-Dependency-Check, sonar-scanner, SonarScanner for .NET (`dotnet-sonarscanner`), .NET SDK 9,
+Dependency-Check, sonar-scanner, SonarScanner for .NET (`dotnet-sonarscanner`), .NET SDK 10 (LTS),
 JDK 21, Node.js LTS, Python 3.12. Packages from the Ubuntu archive (git, Python, ...) are
 verified by apt; their versions are those of the pinned base image's archive. The image is
 for `linux/amd64`; its size is checked below 4 GB.
+
+The image is not built by the public CI workflow (it is large and every pull request would
+pay for it). Build it where the agent runs (`docker compose --profile ci-agent build
+ci-agent`, or `tests/dotnet_smoke.sh` for a full check).
 
 ## Start
 
@@ -86,9 +90,31 @@ steps:
       python /opt/testcenter/scripts/scan.py --ci-pr --source "$(Build.SourcesDirectory)"
       --project my-app
     displayName: Scan
-    env:
-      NVD_API_KEY: $(NvdApiKey)   # only if Dependency-Check is active
 ```
+
+Secrets reach the scan step only as files, never as `env:` of the step: a variable mapped
+into the step is also in the environment of the shell that starts the scan, and the build
+(foreign code, same user) can read `/proc/<pid>/environ` of that shell. Write each secret to
+a private file in a step before the scan and name it (`SONAR_TOKEN_FILE`,
+`NVD_API_KEY_FILE`, or one `--secrets-file` with `NAME=value` lines; see `ci-mode.md`):
+
+```yaml
+  - script: |
+      umask 077
+      printf '%s' "$SONAR" > "$(Agent.TempDirectory)/sonar-token"
+    env:
+      SONAR: $(SonarToken)
+    displayName: Hand over secrets
+  - script: >
+      SONAR_TOKEN_FILE="$(Agent.TempDirectory)/sonar-token"
+      python /opt/testcenter/scripts/scan.py --ci-pr ...
+```
+
+The first step ends before the scan starts, so no process of the scan step has the secret in
+its environment. `scan.py` reads the file, deletes it and marks itself undumpable. A pull
+request run needs no `NVD_API_KEY` (it is removed there); do not hand it over in that run.
+Checkout steps must not keep the job token in the checkout (`persistCredentials` off; on
+GitHub `persist-credentials: false`): the build could read it from `.git/config`.
 
 Reports end up in `/opt/testcenter/reports/<project>/` (including `merged.sarif`); copy them
 out with a pipeline artifact step. They are removed when the container starts again, like
@@ -112,7 +138,7 @@ The agent has no tracker write credentials. A pull request run never writes to a
 
 ## Updating
 
-Change the `*_VERSION` and `*_SHA256` build arguments of `agent/Dockerfile` together (the
+Change the `*_VERSION` and `*_SHA256` (`*_SHA512` for the .NET SDK) build arguments of `agent/Dockerfile` together (the
 vendor's release page lists the checksum); a wrong checksum fails the build. After a change
 of `uv.lock`, regenerate `agent/requirements.lock`:
 

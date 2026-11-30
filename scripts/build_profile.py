@@ -11,7 +11,7 @@ code of a third party). It is therefore
 
 * started as an argument list, never through a shell,
 * run with a scrubbed environment (allowlist, no credentials),
-* limited in time, and killed together with its child processes.
+* limited in time, and ended together with all its descendants.
 """
 
 import os
@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from scripts import process_guard
 from scripts.process_utils import redact
 from utils.helpers import setup_logging
 
@@ -216,8 +217,10 @@ def run_build(profile: BuildProfile, repo_path: Path) -> tuple[bool, str]:
 
     The program is started without a shell in its own process group, with the
     scrubbed environment, no stdin, and output redirected to a file (a lingering
-    build server must not keep a pipe open). On a timeout the whole group is
-    killed; leftover children are ended after a normal exit as well.
+    build server must not keep a pipe open). Afterwards, whatever the outcome
+    (success, failure, time limit), every descendant is ended, also one that
+    detached itself with ``setsid``: this process is a subreaper, so they are
+    found. The caller only continues when none is left alive.
     """
     try:
         cwd = resolve_working_dir(repo_path, profile.working_dir)
@@ -225,6 +228,7 @@ def run_build(profile: BuildProfile, repo_path: Path) -> tuple[bool, str]:
         logger.error("[build] %s", exc)
         return False, str(exc)
     argv = list(profile.command)
+    process_guard.become_subreaper()
     logger.info("[build] %s (in %s)", redact(shlex.join(argv)), profile.working_dir)
     with tempfile.TemporaryDirectory(prefix="build-out-") as out_dir:
         out_file = Path(out_dir) / "output.log"
@@ -246,6 +250,10 @@ def run_build(profile: BuildProfile, repo_path: Path) -> tuple[bool, str]:
             logger.error("[build] cannot start %s: %s", argv[0], exc)
             return False, str(exc)
         output = _read_tail(out_file) + note
+    survivors = process_guard.end_descendants()
+    if survivors:
+        ok = False
+        output += f"\nprocesses of the build could not be ended: {survivors}"
     _log_result(ok, output)
     return ok, output
 
@@ -258,7 +266,7 @@ def _wait(proc: subprocess.Popen, timeout: int) -> tuple[bool, str]:
         proc.wait()
         logger.error("[build] timeout after %ds, build killed", timeout)
         return False, f"\nTIMEOUT after {timeout}s"
-    _stop_group(proc.pid, signal.SIGTERM)
+    _stop_group(proc.pid, signal.SIGTERM)  # the rest follows in run_build
     return code == 0, "" if code == 0 else f"\nexit code {code}"
 
 
@@ -279,8 +287,8 @@ def dotnet_begin_args(
     Arguments of ``dotnet-sonarscanner begin``.
 
     The .NET scanner ignores SONAR_TOKEN in its environment, and a token given as
-    ``/d:sonar.token=`` would show up in the process list. It reads the token from
-    the settings file instead (``/s:``, see ``write_dotnet_settings``).
+    ``/d:sonar.token=`` would show up in the process list. It reads the token
+    from the settings file instead (``/s:``, see ``dotnet_settings``).
     """
     return [
         "begin",
@@ -292,7 +300,7 @@ def dotnet_begin_args(
 
 
 def dotnet_end_args() -> list[str]:
-    """Arguments of ``dotnet-sonarscanner end``; the scanner keeps the begin settings."""
+    """Arguments of ``dotnet-sonarscanner end``; the begin settings are kept."""
     return ["end"]
 
 
@@ -302,10 +310,14 @@ _SETTINGS_HEAD = (
 )
 
 
+def _settings_text(body: str) -> str:
+    return f"{_SETTINGS_HEAD}{body}</SonarQubeAnalysisProperties>\n"
+
+
 def _write_settings(path: Path, body: str, flags: int) -> None:
     descriptor = os.open(path, os.O_WRONLY | flags, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-        stream.write(f"{_SETTINGS_HEAD}{body}</SonarQubeAnalysisProperties>\n")
+        stream.write(_settings_text(body))
 
 
 @contextmanager
@@ -332,3 +344,16 @@ def dotnet_settings(token: str) -> Iterator[Path]:
 def blank_dotnet_settings(path: Path) -> None:
     """Replaces the settings file by an empty one (no token) after ``begin``."""
     _write_settings(path, "", os.O_TRUNC)
+
+
+def dotnet_settings_untouched(path: Path) -> bool:
+    """
+    True if the settings file still is the blank one written after ``begin``.
+
+    The build runs with the same user and could write analysis properties into
+    the file (exclusions, for instance); ``end`` must not run on such a file.
+    """
+    try:
+        return path.read_text(encoding="utf-8") == _settings_text("")
+    except OSError:
+        return False

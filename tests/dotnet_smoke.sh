@@ -7,8 +7,8 @@
 # (127.0.0.1 only, own network), analyzes tests/fixtures/dotnet_net9 (a
 # synthetic net9.0 project) with the build profile "dotnet" inside the agent
 # image, then checks through the SonarQube API that the analysis arrived and
-# that the token never appeared in a process argument list. Everything it
-# creates is removed at the end.
+# that the token never appeared in a process argument list (it is handed over
+# as a file). Everything it creates is removed at the end.
 #
 #   tests/dotnet_smoke.sh            (run from the repository root)
 # =============================================================================
@@ -69,9 +69,14 @@ chmod a+r "${WORK}/repositories.yaml"
 ( while :; do ps -eo args >> "$SAMPLER_LOG"; sleep 0.2; done ) &
 SAMPLER=$!
 
-export SONAR_TOKEN
+# The token reaches the scan only as a file (read and deleted by scan.py), never
+# as an environment variable of the container.
+mkdir -m 700 "${WORK}/secrets"
+( umask 077; printf '%s' "$SONAR_TOKEN" > "${WORK}/secrets/sonar-token" )
+# The container user (1000) must own the file, so the host user is expected to be 1000.
 docker run --rm --network "$NET" --user 1000:1000 \
-    -e SONAR_TOKEN -e "SONAR_HOST_URL=http://${SERVER}:9000" \
+    -v "${WORK}/secrets:/run/secrets-in" -e SONAR_TOKEN_FILE=/run/secrets-in/sonar-token \
+    -e "SONAR_HOST_URL=http://${SERVER}:9000" \
     -e SCAN_EXECUTOR=native -e HOME=/tmp/home -e DOTNET_CLI_HOME=/tmp/home \
     -e NUGET_PACKAGES=/tmp/nuget \
     -v "${WORK}/checkout:/work/checkout" \

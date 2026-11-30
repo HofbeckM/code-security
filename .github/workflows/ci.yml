@@ -65,7 +65,6 @@ jobs:
           - { image: sonarqube, context: ., dockerfile: deployment/sonarqube/Dockerfile }
           - { image: faraday, context: deployment/faraday, dockerfile: deployment/faraday/Dockerfile }
           - { image: zap-scanner, context: scanners/zap, dockerfile: scanners/zap/Dockerfile }
-          - { image: ci-agent, context: ., dockerfile: agent/Dockerfile }
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4

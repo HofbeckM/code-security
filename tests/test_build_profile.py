@@ -7,20 +7,23 @@ arguments, working directory and environment; nothing is analyzed for real.
 # The tests reach into module internals.
 # pylint: disable=protected-access,redefined-outer-name
 
+import contextlib
 import os
 import re
 import signal
 import stat
+import subprocess
 import time
 from pathlib import Path
 
 import pytest
 
 from scripts import build_profile as profiles
-from scripts import scan, scanners
+from scripts import process_guard, scan, scanners
 from scripts.config_manager import ConfigManager, RepositoryConfig, load_project_file
 from scripts.executors.docker import DockerExecutor
 from scripts.executors.native import NativeExecutor
+from tests import test_ci_modes as ci_modes
 
 TOKEN = "synthetic-sonar-token-0123"
 SECRET_ENV = {
@@ -469,19 +472,95 @@ def test_docker_executor_refuses_a_build_profile(tmp_path, monkeypatch):
 
 
 # ==========================================================================
+# Descendants that detach themselves (setsid, double fork)
+# ==========================================================================
+
+DETACH = (
+    "setsid sh -c 'trap \"\" TERM; echo $$ > {pid}; while :; do sleep 1; done' &\n"
+    "while [ ! -s {pid} ]; do sleep 0.05; done\n{tail}"
+)
+END_PROBE = (
+    'if [ "$1" = end ]; then\n'
+    '  if kill -0 "$(cat {pid})" 2>/dev/null; then echo alive > {alive}; fi\n'
+    "fi\n"
+)
+
+
+def is_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    with open(f"/proc/{pid}/stat", encoding="utf-8") as stream:
+        return stream.read().rpartition(")")[2].split()[0] != "Z"
+
+
+@pytest.mark.parametrize("tail", ["exit 0", "sleep 120"])
+def test_detached_process_is_gone_before_end_starts(stubs, repo_path, tmp_path, tail):
+    """Normal end and time limit: a setsid child ignoring TERM must not survive."""
+    pid_file, alive_file = tmp_path / "detached.pid", tmp_path / "alive"
+    stubs.add("dotnet-sonarscanner", END_PROBE.format(pid=pid_file, alive=alive_file))
+    stubs.add("build", DETACH.format(pid=pid_file, tail=tail))
+
+    try:
+        ok, _ = sonar(repo_path=repo_path, build_profile=dotnet("build", timeout=2))
+    finally:
+        if pid_file.exists():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(pid_file.read_text(encoding="utf-8")), signal.SIGKILL)
+
+    assert not alive_file.exists(), "the process lived while end ran"
+    assert ok is (tail == "exit 0")
+    assert not is_alive(int(pid_file.read_text(encoding="utf-8")))
+
+
+def test_run_build_fails_when_a_descendant_cannot_be_ended(
+    stubs, repo_path, monkeypatch
+):
+    stubs.add("build")
+    monkeypatch.setattr(process_guard, "end_descendants", lambda grace=None: [4242])
+
+    ok, output = profiles.run_build(profiles.make_profile("cli", "build"), repo_path)
+
+    assert not ok and "4242" in output
+
+
+def test_orphans_are_found_through_the_subreaper_and_ended():
+    process_guard.become_subreaper()
+    subprocess.run(
+        ["sh", "-c", "setsid sleep 120 </dev/null >/dev/null 2>&1 &"], check=True
+    )
+    found: list[int] = []
+    for _ in range(50):
+        found = process_guard.descendants()
+        if found:
+            break
+        time.sleep(0.05)
+    assert found, "an orphan is re-parented to this process"
+
+    assert process_guard.end_descendants(grace=0.2) == []
+    assert not any(is_alive(pid) for pid in found)
+
+
+def test_build_changing_the_settings_file_stops_the_run_before_end(stubs, repo_path):
+    stubs.add("dotnet-sonarscanner")
+    stubs.add(
+        "tamper",
+        "for f in ${TMPDIR:-/tmp}/sonar-settings-*/SonarQube.Analysis.xml;"
+        ' do echo x >> "$f"; done',
+    )
+
+    ok, output = sonar(repo_path=repo_path, build_profile=dotnet("tamper"))
+
+    assert not ok and "settings file" in output
+    assert stubs.names() == ["dotnet-sonarscanner", "tamper"]
+
+
+# ==========================================================================
 # Sources of the profile: the repository file cannot touch gate or project
 # ==========================================================================
 
-CONFIG = """\
-global:
-  scanners: [trivy]
-quality_gates:
-  default: {critical_max: 0, high_max: 5, medium_max: 20, low_max: 100}
-  lenient: {critical_max: 9, high_max: 9, medium_max: 9, low_max: 9}
-repositories:
-  demo:
-    name: demo
-    url: https://example.invalid/acme/demo
+CONFIG = ci_modes.CONFIG + """\
   central:
     name: central
     url: https://example.invalid/acme/central

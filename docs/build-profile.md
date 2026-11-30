@@ -55,26 +55,42 @@ author of the change. Therefore:
   `SONAR_TOKEN`, `DEFECTDOJO_*`, `FARADAY_*`, `GITHUB_*`, `NVD_API_KEY` and `AZP_*` never reach
   the build. Consequence: a private package feed whose credentials come from the environment
   does not work in the build; use a feed that the agent can read without secrets.
-* **Token only for `begin`/`end`.** The SonarQube token is never an argument and never reaches
-  the build. For `cli` it is in the environment (`SONAR_TOKEN`) of `sonar-scanner`. The .NET
-  scanner ignores `SONAR_TOKEN`, so for `dotnet` the `begin` step reads it from a settings file
-  (`/s:`, mode 0600, in a private temporary directory outside the checkout). The scanner reads
-  that file again during the build, so it stays until `end` is done, but the token is removed
-  from it right after `begin`: the build finds an empty settings file. `end` runs with the token
-  in its environment as well; the scanner keeps what it needs between `begin` and `end` itself.
+* **Token only for `begin`/`end`.** The SonarQube token is never an argument and never
+  reaches the build. It arrives in `scan.py` as a file (`SONAR_TOKEN_FILE` or
+  `--secrets-file`), which is deleted after reading. `scan.py` marks itself undumpable
+  (`PR_SET_DUMPABLE=0`), so `/proc/<pid>/environ` and `/proc/<pid>/mem` of the scan process
+  are closed for the build (removing a variable from the process environment would not do
+  that: the kernel keeps showing the original block). For `cli` the token is in the
+  environment of `sonar-scanner` only, which starts after the build. The .NET scanner ignores
+  `SONAR_TOKEN`, so for `dotnet` the `begin` step reads it from a settings file (`/s:`, mode
+  0600, in a private temporary directory outside the checkout). The scanner reads that file
+  again during the build, so it stays until `end` is done, but the token is removed from it
+  right after `begin`; if the build changes the file, the run stops before `end`. `end` runs
+  with the token in its environment, after every process of the build has ended.
+* **Nothing survives the build.** `scan.py` is a subreaper (`PR_SET_CHILD_SUBREAPER`). After
+  the build, whatever its outcome (success, failure, time limit), every descendant is ended
+  (TERM, then KILL), including processes that detached themselves with `setsid` or a double
+  fork. `end` and every later step only start when none is left; a process that cannot be
+  ended fails the build step.
 * **No shell**, no standard input, own process group.
-* **Time limit** (`timeout`, default 30 minutes). On expiry the whole process group is killed;
-  leftover child processes are ended after a normal exit as well.
+* **Time limit** (`timeout`, default 30 minutes). On expiry the whole process group is
+  killed, then all remaining descendants (see above).
 * **`working_dir`** must be relative, must not contain `..` and must resolve (symlinks
   included) to a directory inside the checkout.
 
-The build still runs with the rights of the agent user and with network access, so this is
-hardening, not a sandbox. Do not enable build profiles for pull requests of untrusted
+Pipelines must hand secrets to the scan step as files from an earlier step, never as
+environment variables of the scan step (see `ci-agent.md`; the templates do this). A variable
+in the environment of the step is also in the shell that starts `scan.py`, and the build can
+read that shell's `/proc/<pid>/environ`; `scan.py` warns when it finds one. Remaining limits:
+the build runs with the user of the agent and with network access, so processes of another
+user or root and the host administrator (`docker inspect`) are not covered, and the build
+can still change files of the agent user (for example the `.sonarqube` directory of a .NET
+analysis). This is hardening, not a sandbox. Do not enable build profiles for pull requests of untrusted
 authors on an agent that holds anything valuable besides the build.
 
 ## Image A and .NET
 
-The CI agent image carries the .NET 10 (LTS) SDK, pinned by version and SHA256 in
+The CI agent image carries the .NET 10 (LTS) SDK, pinned by version and SHA512 (the checksum Microsoft publishes) in
 `agent/Dockerfile`. It builds projects that target `net9.0` or older. For older target
 versions the SDK restores the matching targeting pack from NuGet on the first build; the
 packages go to the cache directory (`NUGET_PACKAGES`).

@@ -145,10 +145,11 @@ def test_the_token_is_only_taken_from_the_environment():
     assert re.search(r"^AZP_TOKEN=$", example, re.MULTILINE)
 
 
-def test_ci_builds_the_image_and_validates_the_profile():
+def test_ci_validates_the_profile_but_does_not_build_the_large_image():
+    """The large agent image is built where the agent runs, not per pull request."""
     text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
-    assert "image: ci-agent, context: ., dockerfile: agent/Dockerfile" in text
+    assert "agent/Dockerfile" not in text
     assert re.search(r"COMPOSE_PROFILES: .*\bci-agent\b", text)
     assert "bash -n agent/start.sh" in text
 

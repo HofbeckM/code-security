@@ -51,7 +51,9 @@ from scripts import (
     build_profile,
     ci_workspace,
     git_providers,
+    process_guard,
     quality_gate,
+    secret_inputs,
 )
 from scripts.baseline_gate import BaselineRequest
 from scripts.config_manager import (
@@ -260,6 +262,8 @@ def cleanup_redundant_reports(report_dir: Path) -> list[str]:
     and deletes everything else such as trivy-scan.json, gitleaks-converted.json, etc.
     """
     deleted: list[str] = []
+    if not report_dir.is_dir():
+        return deleted  # no scanner ran, nothing to clean
 
     for scanner_sub in report_dir.iterdir():
         if not scanner_sub.is_dir():
@@ -818,6 +822,14 @@ def _add_ci_arguments(parser: argparse.ArgumentParser) -> None:
         help="Name of the quality gate of the central configuration (CI modes)",
     )
     parser.add_argument(
+        "--secrets-file",
+        type=Path,
+        default=None,
+        help="File with NAME=value lines (mode 0600) for SONAR_TOKEN and the other "
+        "secrets; read and deleted at start (CI modes). <NAME>_FILE variables "
+        "work the same. Plain environment variables stay readable for the build",
+    )
+    parser.add_argument(
         "--build-profile",
         choices=build_profile.KINDS,
         default=None,
@@ -867,6 +879,7 @@ def _ci_only_options(args: argparse.Namespace) -> list[str]:
     """Names of the options that only make sense in a CI mode and were given."""
     names = [
         "source",
+        "secrets_file",
         "build_profile",
         "build_command",
         "build_dir",
@@ -1069,6 +1082,28 @@ def _exit_code(results: list[dict], fail_on_gate: bool) -> int:
     return 0
 
 
+def harden_process(args: argparse.Namespace) -> None:
+    """
+    First step of a pipeline run: hide this process from the build and take the
+    secrets from files (see scripts/secret_inputs.py).
+    """
+    process_guard.make_undumpable()
+    process_guard.become_subreaper()
+    plain = secret_inputs.plain_variables()
+    try:
+        secret_inputs.load(args.secrets_file)
+    except secret_inputs.SecretInputError as exc:
+        logger.error("Secrets: %s", exc)
+        sys.exit(1)
+    if plain:
+        logger.warning(
+            "%s in the environment of the scan step: a build can read them from "
+            "the process that started this one; hand them over as files instead "
+            "(--secrets-file, <NAME>_FILE)",
+            ", ".join(plain),
+        )
+
+
 def main():
     """CLI entry point of the scan orchestration."""
     parser = _build_parser()
@@ -1079,6 +1114,9 @@ def main():
 
     if not ci_mode and _ci_only_options(args):
         parser.error(f"{', '.join(_ci_only_options(args))} need --ci or --ci-pr")
+
+    if ci_mode:
+        harden_process(args)
 
     # Load config
     config_path = Path(args.config) if args.config else None

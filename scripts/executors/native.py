@@ -328,6 +328,10 @@ class NativeExecutor(Executor):
             if not built:
                 logger.error("[sonarqube] build failed, analysis not completed")
                 return False, output
+            if not profiles.dotnet_settings_untouched(settings_file):
+                message = "the build changed the analysis settings file"
+                logger.error("[sonarqube] %s, analysis not completed", message)
+                return False, message
             return run_cmd(
                 [scanner, *profiles.dotnet_end_args()],
                 f"{label}-end",

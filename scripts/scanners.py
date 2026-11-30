@@ -16,6 +16,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+from scripts import dependency_coverage
 from scripts.config_manager import RepositoryConfig
 from scripts.executors import TRIVY_IMAGE_SUBDIR, get_executor
 from scripts.findings import IMAGE_SUMMARY_KEY
@@ -44,6 +45,31 @@ def timestamp() -> str:
 # Scanners that had nothing to scan in the current run (not a failure, but not
 # a complete result either). Filled by the runners, read by the pipeline modes.
 SKIPPED_SCANNERS: set[str] = set()
+
+# Warnings of the current run about scans that saw no package although the
+# source holds manifests. Cleared per scan run, read by the pipeline modes.
+COVERAGE_WARNINGS: list[str] = []
+
+
+def _scanned_nothing(scanner: str, repo_name: str, reason: str) -> bool:
+    """
+    True (and a warning) if the source has manifests but the scanner read none.
+
+    Such a scan is broken, not clean: it must not count as complete, or the
+    next sync would close every ticket of the scanner as "no longer found".
+    """
+    manifests = dependency_coverage.scannable_manifests(REPOS_DIR / repo_name)
+    if not manifests:
+        return False
+    named = ", ".join(manifests[:3])
+    more = f", +{len(manifests) - 3} more" if len(manifests) > 3 else ""
+    message = (
+        f"{scanner} scanned no package although the source holds manifests "
+        f"({named}{more}): {reason}; the scan does not count as complete"
+    )
+    logger.error("[%s] %s", scanner, message)
+    COVERAGE_WARNINGS.append(message)
+    return True
 
 
 def _skip(scanner: str, reason: str) -> None:
@@ -129,12 +155,26 @@ def run_trivy(repo: RepositoryConfig, report_dir: Path) -> Path | None:
         # import would otherwise close all filesystem findings as "no longer found".
         logger.warning("Trivy report not found: %s", report_path)
         return None
+    if _trivy_report_is_empty(report_path) and _scanned_nothing(
+        "trivy", repo.name, "the report has no result (0 targets)"
+    ):
+        report_path.unlink(missing_ok=True)
+        return None
 
     if image_scan:
         _add_image_scans(repo, report_path, previous_report, severity)
 
     logger.info("Trivy Report: %s", report_path)
     return report_path
+
+
+def _trivy_report_is_empty(report_path: Path) -> bool:
+    """A Trivy report without any result entry (no target was analyzed)."""
+    try:
+        data = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False  # unreadable reports are the parser's business
+    return isinstance(data, dict) and not data.get("Results")
 
 
 TRIVY_IMAGE_TIMEOUT = int(os.getenv("TRIVY_IMAGE_TIMEOUT", "900"))
@@ -302,6 +342,13 @@ def run_osv(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     # OSV writes the report to stdout; the executor returns only stdout
     _ok, output = executor.osv(repo.name, REPOS_DIR / repo.name)
     if executor.osv_found_no_packages:
+        if _scanned_nothing(
+            "osv",
+            repo.name,
+            "exit 128 (no package sources); OSV also leaves out files that an "
+            ".gitignore of the checkout or of a folder above it ignores",
+        ):
+            return None
         _skip("osv", "no package manifest found in the source")
         return None
 

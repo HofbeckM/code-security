@@ -186,7 +186,7 @@ def test_docker_executor_gets_a_copy_of_the_checkout(env, monkeypatch):
 
     scan.scan_ci(env.repo, env.config, scan.CI_MAIN, source, RELAXED)
 
-    assert not seen["is_link"]  # a link is invisible in containers
+    assert not seen["is_link"]
     assert "app.py" in seen["files"]
     assert ".gitleaksignore" in seen["files"]  # main keeps the configuration
 
@@ -196,7 +196,7 @@ def test_a_copy_of_an_earlier_run_is_replaced_but_other_directories_are_not(
 ):
     forbid_tracker_writes(monkeypatch)
     source = checkout_with_configs(env.tmp)
-    ci_workspace.stage_source(scan.REPOS_DIR, "demo", source, copy=True, sanitize=True)
+    ci_workspace.stage_source(scan.REPOS_DIR, "demo", source, sanitize=True)
     (source / "second.py").write_text("print('z')\n", encoding="utf-8")
     seen = watch_checkout(monkeypatch)
 

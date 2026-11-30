@@ -16,8 +16,8 @@ python scripts/scan.py --ci-pr --source . --project my-app --quality-gate strict
 ## Options
 
 - `--source <path>` (required): the checkout to scan; nothing is cloned. The scanners see it
-  as `repos/<project>`: a link for the `native` executor, a copy for the `docker` executor
-  (containers cannot follow a link) and for every `--ci-pr` run (see "Isolation"). A
+  as `repos/<project>`, always a copy of it, in both modes and for both executors (see
+  "Isolation" and "Source copy and empty scans"). A
   directory of that name that was not created by an earlier run is never touched and ends
   the run with exit code 1.
 - `--project <name>` (required): the project. Only letters, digits, `.`, `_`, `-` are
@@ -82,7 +82,7 @@ A pipeline run must not see the results, files or credentials of another run.
 - `reports/<project>/` is emptied before the scans. After the scans the reports of every
   scanner that did not run successfully are removed again, so only a scanner that really
   ran counts as complete and a failed scanner never closes a ticket.
-- The link or copy `repos/<project>` is removed when the run ends, also after an error;
+- The copy `repos/<project>` is removed when the run ends, also after an error;
   the reports (and `merged.sarif`) stay for the upload.
 - `--ci-pr`: the tracker write credentials (`DEFECTDOJO_API_KEY`, `FARADAY_PASSWORD`,
   `FARADAY_API_KEY`, `GITHUB_ISSUES_TOKEN`, `GITHUB_TOKEN`) and the `NVD_API_KEY` (a pull request run does not
@@ -177,3 +177,15 @@ the pull request job needs no DefectDojo key at all. Use `DEFECTDOJO_READ_API_KE
 machine you trust, with a dedicated user that has access to the one product it needs.
 
 Other limits are collected in [known-limitations.md](known-limitations.md).
+
+## Source copy and empty scans
+
+Both modes and both executors scan a copy of the checkout as `repos/<project>`, never a link:
+Trivy does not enter a link given as its root and would report no finding at all, which a `--ci` run would take as
+"all fixed". A scanner that reads no package at all (Trivy report without any result, OSV exit
+code 128) although the source holds manifests (`requirements*.txt`, lock files, `go.mod`,
+`pom.xml`) does not count as complete: the scan fails, no ticket of that scanner is closed, and
+the warning appears in the log and in the summary. OSV also leaves out files that a `.gitignore`
+of the checkout or of any folder above `repos/` ignores; a Testcenter checkout that ignores
+`repos/` therefore needs the native executor to run from an installation outside such a folder
+(the agent image has none), otherwise the OSV scan fails with the message above.

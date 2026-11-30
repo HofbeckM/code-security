@@ -48,6 +48,7 @@ so that nobody has to rediscover them.
   unit-tested. Not done yet.
 - **`scripts/scan.py` size.** The orchestration module is large and `scan_ci` takes nine
   arguments; an options object would simplify both.
-- **Native executor with `--ci`.** The source is linked into `repos/`, and Trivy does not
-  follow a link at the scan root, so such a run reports nothing. Use the docker executor or
-  a real directory for `--ci`.
+- **OSV and `.gitignore`.** OSV leaves out files that a `.gitignore` above `repos/` ignores,
+  so a native run from a checkout that ignores `repos/` fails with a "no package read"
+  error instead of reporting nothing. See "Source copy and empty scans" in
+  [ci-mode.md](ci-mode.md).

@@ -13,8 +13,8 @@ import pytest
 pytestmark = pytest.mark.e2e
 
 ACTIONLINT = (
-    "rhysd/actionlint@sha256:"
-    "887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9"
+    "rhysd/actionlint"
+    "@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9"
 )
 GITHUB_TEMPLATES = Path(__file__).resolve().parents[2] / "templates" / "github"
 

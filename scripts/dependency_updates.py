@@ -12,6 +12,11 @@ With ``both`` every area has exactly one owner, so no dependency receives two
 pull requests. With ``dependabot`` the areas Dependabot cannot update are
 reported. Every ``ARG *_VERSION`` of the agent Dockerfile must be covered by
 exactly one regex manager and keep a checksum argument (checked on every run).
+``agent/versions.lock`` records each verified version with its checksum; a
+version in the Dockerfile that is not recorded with its checksum (what a
+Renovate pull request leaves behind) fails the check::
+
+    python -m scripts.dependency_updates --update-lock   # record the current pairs
 """
 
 import argparse
@@ -42,9 +47,21 @@ RENOVATE_MANAGERS = {
 }
 CHECKSUM_NOTE = (
     "The checksum next to this version is NOT updated. Replace it with the "
-    "vendor's value before merging; the image build fails on a mismatch."
+    "vendor's value, then run `python -m scripts.dependency_updates "
+    "--update-lock`; the lint job fails until then and the image build fails "
+    "on a mismatch."
 )
 ARG_RE = re.compile(r"^ARG\s+([A-Z0-9_]+)(?:=|\s|$)", re.MULTILINE)
+ARG_VALUE_RE = re.compile(r"^ARG\s+([A-Z0-9_]+)=(\S+)$", re.MULTILINE)
+LOCK_PATH = Path("agent/versions.lock")
+LOCK_HEADER = (
+    "# Verified tool versions of agent/Dockerfile: <ARG> <version> <checksum>.\n"
+    "# Append a line when a version and its vendor checksum change together; never\n"
+    "# edit or remove one (`python -m scripts.dependency_updates --update-lock`).\n"
+    "# The check fails for a Dockerfile version that is not listed with its checksum,\n"
+    "# and for one checksum listed under two versions of the same tool.\n"
+)
+CHECKSUM_RE = re.compile(r"^([0-9a-f]{64}|[0-9a-f]{128})$")
 
 
 class ConfigError(ValueError):
@@ -99,6 +116,12 @@ def _validate_area(area: dict) -> None:
         raise ConfigError(f"area {area_id}: Dependabot cannot own this area")
     if area.get("renovate", {}).get("manager") not in RENOVATE_MANAGERS:
         raise ConfigError(f"area {area_id}: unknown renovate manager")
+    for pin in area["renovate"].get("pins", []):
+        pattern = pin.get("pattern", "")
+        if not pin.get("file") or "(?<depName>" not in pattern:
+            raise ConfigError(f"area {area_id}: a pin needs a file and a depName group")
+        if "(?<currentDigest>" not in pattern:
+            raise ConfigError(f"area {area_id}: a pin needs a currentDigest group")
 
 
 def active_areas(config: dict) -> tuple[list[dict], list[dict], list[dict]]:
@@ -121,7 +144,7 @@ def active_areas(config: dict) -> tuple[list[dict], list[dict], list[dict]]:
     return renovate, dependabot, unmanaged
 
 
-def _glob_pattern(glob: str) -> str:
+def glob_pattern(glob: str) -> str:
     """Turn a path glob (``*`` = within one segment) into a Renovate regex string."""
     pieces = [re.sub(r"([.+?^${}()|\[\]\\])", r"\\\1", p) for p in glob.split("*")]
     return "/^" + "[^/]*".join(pieces) + "$/"
@@ -137,15 +160,33 @@ def _area_files(area: dict) -> list[str]:
     return [f"{d}/Dockerfile" for d in conf.get("directories", [])]
 
 
+def pin_managers(area: dict) -> list[dict]:
+    """Build one Renovate regex manager per embedded image pin of an area.
+
+    A pin is an image reference (name, tag, digest) in a file no built-in
+    manager reads, for example a Python constant or a shell default.
+    """
+    return [
+        {
+            "customType": "regex",
+            "description": [f"image pin in {pin['file']}"],
+            "managerFilePatterns": [glob_pattern(pin["file"])],
+            "matchStrings": [pin["pattern"]],
+            "datasourceTemplate": "docker",
+        }
+        for pin in area["renovate"].get("pins", [])
+    ]
+
+
 def regex_managers(area: dict) -> list[dict]:
-    """Build one Renovate regex manager per tool entry of an area."""
-    managers = []
+    """Build the Renovate regex managers of an area (tool versions, pins)."""
+    managers = pin_managers(area)
     for tool in area["renovate"].get("tools", []):
         match = f"ARG {tool['arg']}=(?<currentValue>\\S+)"
         manager = {
             "customType": "regex",
             "description": [f"{tool['arg']} in {area['renovate']['file']}"],
-            "managerFilePatterns": [_glob_pattern(area["renovate"]["file"])],
+            "managerFilePatterns": [glob_pattern(area["renovate"]["file"])],
             "datasourceTemplate": tool["datasource"],
             "depNameTemplate": tool["package"],
             "depTypeTemplate": "agent-tool",
@@ -223,6 +264,21 @@ def _cede_rules(owned: list[dict], ceded: list[dict]) -> list[dict]:
     return rules
 
 
+def _manager_file_patterns(owned: list[dict]) -> dict:
+    """Extra file patterns of built-in managers (added to their defaults)."""
+    patterns: dict[str, list[str]] = {}
+    for area in owned:
+        conf = area["renovate"]
+        if "extra_files" in conf:
+            patterns.setdefault(RENOVATE_MANAGERS[conf["manager"]], []).extend(
+                glob_pattern(glob) for glob in conf["extra_files"]
+            )
+    return {
+        manager: {"managerFilePatterns": sorted(set(globs))}
+        for manager, globs in sorted(patterns.items())
+    }
+
+
 def render_renovate(config: dict, owned: list[dict], ceded: list[dict]) -> str:
     """Return the text of ``renovate.json`` for the Renovate-owned areas."""
     result: dict = {
@@ -237,6 +293,8 @@ def render_renovate(config: dict, owned: list[dict], ceded: list[dict]) -> str:
             {RENOVATE_MANAGERS[a["renovate"]["manager"]] for a in owned}
         ),
     }
+    patterns = _manager_file_patterns(owned)
+    result.update(patterns)
     managers = [m for area in owned for m in regex_managers(area)]
     if managers:
         result["customManagers"] = managers
@@ -323,6 +381,73 @@ def check_agent_args(config: dict, dockerfile: Path) -> list[str]:
     return problems
 
 
+def dockerfile_pairs(config: dict, dockerfile: Path) -> dict[str, tuple[str, str]]:
+    """Map each tool's version ARG to its (version, checksum) in the Dockerfile."""
+    values = dict(ARG_VALUE_RE.findall(dockerfile.read_text(encoding="utf-8")))
+    tools = [t for a in config["areas"] for t in a["renovate"].get("tools", [])]
+    return {
+        t["arg"]: (values[t["arg"]], values[t["checksum"]])
+        for t in tools
+        if t["arg"] in values and t["checksum"] in values
+    }
+
+
+def read_lock(path: Path) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Return the entries of the lock file and the problems found while reading."""
+    entries, problems = [], []
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    for number, line in enumerate(lines, start=1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        fields = line.split()
+        if len(fields) != 3 or not CHECKSUM_RE.match(fields[2]):
+            problems.append(f"{path}:{number}: expected '<ARG> <version> <checksum>'")
+        else:
+            entries.append((fields[0], fields[1], fields[2]))
+    return entries, problems
+
+
+def check_version_lock(config: dict, root: Path) -> list[str]:
+    """Return the version/checksum pairs of the Dockerfile the lock does not back."""
+    dockerfile = root / "agent" / "Dockerfile"
+    if not dockerfile.is_file():
+        return []
+    entries, problems = read_lock(root / LOCK_PATH)
+    known = set(entries)
+    for arg, (version, checksum) in sorted(
+        dockerfile_pairs(config, dockerfile).items()
+    ):
+        if (arg, version, checksum) in known:
+            continue
+        if any(a == arg and v == version for a, v, _ in entries):
+            problems.append(f"{arg}={version}: the checksum differs from the lock")
+        else:
+            problems.append(
+                f"{arg}={version}: version changed without a new checksum "
+                f"entry in {LOCK_PATH} (take the checksum from the vendor)"
+            )
+    owners: dict[tuple[str, str], str] = {}
+    for arg, version, checksum in entries:
+        other = owners.setdefault((arg, checksum), version)
+        if other != version:
+            problems.append(f"{arg}: versions {other} and {version} share one checksum")
+    return problems
+
+
+def update_lock(config: dict, root: Path) -> None:
+    """Append the pairs of the Dockerfile that the lock does not list yet."""
+    path = root / LOCK_PATH
+    entries, _ = read_lock(path)
+    known = set(entries)
+    lines = []
+    pairs = dockerfile_pairs(config, root / "agent" / "Dockerfile")
+    for arg, (version, checksum) in pairs.items():
+        if (arg, version, checksum) not in known:
+            lines.append(f"{arg} {version} {checksum}\n")
+    text = path.read_text(encoding="utf-8") if path.is_file() else LOCK_HEADER
+    path.write_text(text + "".join(lines), encoding="utf-8")
+
+
 def check_files(root: Path, config: dict) -> list[str]:
     """Return the generated files that differ from the control file."""
     diffs = []
@@ -357,6 +482,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check", action="store_true", help="exit 1 when generated files differ"
     )
+    parser.add_argument(
+        "--update-lock",
+        action="store_true",
+        help="append the current agent tool versions and checksums to the lock file",
+    )
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config or args.root / CONFIG_PATH)
@@ -364,6 +494,10 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         logger.error("%s", exc)
         return 2
+    if args.update_lock:
+        update_lock(config, args.root)
+        problems = []
+    problems += check_version_lock(config, args.root)
     for problem in problems:
         logger.error("agent/Dockerfile: %s", problem)
     for line in unmanaged_report(config):

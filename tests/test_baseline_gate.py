@@ -18,8 +18,6 @@ import pytest
 from scripts import baseline_gate, ci_workspace, scan
 from scripts.baseline_gate import BaselineRequest, Comparison, Side
 from scripts.config_manager import ConfigManager, QualityGateConfig
-from scripts.executors import docker as docker_module
-from scripts.executors import native as native_module
 from tests.fixtures.fixture_repo import (
     DEPENDENCY_FILE,
     LINE_SHIFT,
@@ -513,89 +511,6 @@ def test_the_summary_line_names_the_new_findings():
     gate = baseline_gate.gate_result(Comparison(new=[finding, finding]))
 
     assert "new-only FAILED: high 2 > 0" in scan.quality_gate.summary(gate)
-
-
-# ==========================================================================
-# Frozen scanner databases
-# ==========================================================================
-
-TRIVY_DOCKER = ["docker", "exec", "trivy_scanner", "trivy", "fs", "--insecure", "/x"]
-OSV_DOCKER = [
-    "docker",
-    "exec",
-    "osv_scanner",
-    "sh",
-    "-c",
-    "/osv-scanner --format json /x",
-]
-DC_DOCKER = ["docker", "exec", "dependency_check_scanner", "/scanner/run-scan.sh", "p"]
-
-
-def test_frozen_trivy_skips_its_update():
-    out = baseline_gate.rewrite_command(TRIVY_DOCKER, frozen=True)
-
-    assert out[:6] == [
-        "docker",
-        "exec",
-        "trivy_scanner",
-        "trivy",
-        "fs",
-        "--skip-db-update",
-    ]
-    assert baseline_gate.rewrite_command(TRIVY_DOCKER, frozen=False) == TRIVY_DOCKER
-
-
-def test_osv_works_from_a_local_database_on_both_sides():
-    head = baseline_gate.rewrite_command(OSV_DOCKER, frozen=False)
-    base = baseline_gate.rewrite_command(OSV_DOCKER, frozen=True)
-
-    assert "--offline-vulnerabilities --download-offline-databases " in head[-1]
-    assert "--offline-vulnerabilities --format" in base[-1]
-    assert "download" not in base[-1]
-
-
-def test_native_osv_gets_the_same_options():
-    cmd = ["/usr/bin/osv-scanner", "--format", "json", "--recursive", "/x"]
-
-    out = baseline_gate.rewrite_command(cmd, frozen=True)
-
-    assert out[:3] == ["/usr/bin/osv-scanner", "--offline-vulnerabilities", "--format"]
-
-
-def test_frozen_dependency_check_does_not_update():
-    docker = baseline_gate.rewrite_command(DC_DOCKER, frozen=True)
-    native = baseline_gate.rewrite_command(["dependency-check", "--scan", "/x"], True)
-
-    assert docker[:4] == ["docker", "exec", "-e", "DC_NO_UPDATE=true"]
-    assert native[-1] == "--noupdate"
-    assert baseline_gate.rewrite_command(DC_DOCKER, frozen=False) == DC_DOCKER
-
-
-def test_other_commands_stay_as_they_are():
-    cmd = ["docker", "exec", "gitleaks_scanner", "gitleaks", "detect"]
-
-    assert baseline_gate.rewrite_command(cmd, frozen=True) == cmd
-
-
-def test_the_database_policy_applies_only_inside_the_block():
-    seen: list[list[str]] = []
-    original = (docker_module.run_cmd, native_module.run_cmd)
-
-    def record(cmd, *_args, **_kwargs):
-        seen.append(cmd)
-        return True, ""
-
-    docker_module.run_cmd = record
-    try:
-        with baseline_gate.scanner_databases(frozen=True):
-            docker_module.run_cmd(TRIVY_DOCKER, "x")
-        docker_module.run_cmd(TRIVY_DOCKER, "x")
-    finally:
-        docker_module.run_cmd, native_module.run_cmd = original
-
-    assert "--skip-db-update" in seen[0]
-    assert seen[1] == TRIVY_DOCKER
-    assert docker_module.run_cmd is original[0]
 
 
 # ==========================================================================

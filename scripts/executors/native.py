@@ -17,6 +17,7 @@ from scripts.executors.base import (
     Executor,
     RunResult,
     gitleaks_args,
+    osv_db_args,
     sonar_source_args,
     trivy_fs_args,
 )
@@ -116,7 +117,12 @@ class NativeExecutor(Executor):
         out_dir = report_dir / "trivy"
         out_dir.mkdir(parents=True, exist_ok=True)
         return self._run(
-            trivy_fs_args(severity, str(out_dir / report_name), str(repo_path)),
+            trivy_fs_args(
+                severity,
+                str(out_dir / report_name),
+                str(repo_path),
+                self.databases_frozen,
+            ),
             f"trivy-{repo_name}",
             timeout=600,
         )
@@ -124,7 +130,14 @@ class NativeExecutor(Executor):
     def osv(self, repo_name: str, repo_path: Path) -> RunResult:
         status: list[int] = []
         result = self._run(
-            ["osv-scanner", "--format", "json", "--recursive", str(repo_path)],
+            [
+                "osv-scanner",
+                *osv_db_args(self.databases_frozen),
+                "--format",
+                "json",
+                "--recursive",
+                str(repo_path),
+            ],
             f"osv-{repo_name}",
             timeout=300,
             log_output_on_error=False,
@@ -191,6 +204,8 @@ class NativeExecutor(Executor):
         elif os.getenv("DC_SUPPRESSION_FILE"):
             logger.warning("DC_SUPPRESSION_FILE not found: %s", suppressions)
         args += shlex.split(os.getenv("DC_EXTRA_ARGS", ""))
+        if self.databases_frozen and "--noupdate" not in args:
+            args.append("--noupdate")
         try:
             ok, output = self._run(
                 [_program("dependency_check") or "dependency-check", *args],

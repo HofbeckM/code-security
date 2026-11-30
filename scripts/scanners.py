@@ -1,10 +1,11 @@
 """
 Scanner runners: execute one scanner for one repository and return its report.
 
-Each run_<scanner>(repo, report_dir) function runs the scanner in its
-container (docker exec) or as a subprocess and returns the path of the new
-report under reports/<repo>/<scanner>/ (None if the scanner failed or had
-nothing to scan). Orchestration and ticket sync live in scripts/scan.py.
+Each run_<scanner>(repo, report_dir) function runs the scanner through the
+selected executor (docker containers or native programs, SCAN_EXECUTOR, see
+scripts/executors/) and returns the path of the new report under
+reports/<repo>/<scanner>/ (None if the scanner failed or had nothing to scan).
+Orchestration and ticket sync live in scripts/scan.py.
 """
 
 import json
@@ -13,14 +14,7 @@ import re
 from pathlib import Path
 
 from scripts.config_manager import RepositoryConfig
-from scripts.process_utils import (
-    ensure_container_running,
-    ensure_report_dir_writable,
-    host_path,
-    make_writable_dirs,
-    run_as_root,
-    run_cmd,
-)
+from scripts.executors import TRIVY_IMAGE_SUBDIR, get_executor
 from utils.helpers import DEFAULT_SONAR_HOST_URL, local_now, setup_logging
 
 logger = setup_logging("scanners")
@@ -29,21 +23,9 @@ PROJECT_ROOT = Path(__file__).parent.parent
 REPOS_DIR = PROJECT_ROOT / "repos"
 REPORTS_DIR = PROJECT_ROOT / "reports"
 
-# Scanner container names (from docker-compose.yml)
-SCANNER_CONTAINERS = {
-    "trivy": "trivy_scanner",
-    "osv": "osv_scanner",
-    "gitleaks": "gitleaks_scanner",
-    "dependency_check": "dependency_check_scanner",
-    "zap": "zap_scanner",
-}
-
-MSG_CONTAINER_NOT_RUNNING = "Container %s is not running!"
-
 # The sonar-scanner indexes the complete repo and uploads the analysis;
 # on a bind mount 900s were not enough for a large repository.
 SONAR_TIMEOUT = int(os.getenv("SONAR_TIMEOUT", "3600"))
-SONAR_SCANNER_IMAGE = os.getenv("SONAR_SCANNER_IMAGE", "sonarsource/sonar-scanner-cli")
 
 
 # ==========================================================================
@@ -67,43 +49,30 @@ def run_trivy(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     scripts/image_refs.py). Everything ends up in ONE report because the
     Faraday import only reads the newest report per scanner.
     """
-    container = SCANNER_CONTAINERS["trivy"]
-    if not ensure_container_running(container):
-        logger.error(MSG_CONTAINER_NOT_RUNNING, container)
+    executor = get_executor()
+    if not executor.available("trivy"):
+        return None
+    image_scan = os.getenv("TRIVY_IMAGE_SCAN", "true").lower() not in (
+        "0",
+        "false",
+        "no",
+    )
+    if image_scan and not executor.supports_image_scans:
+        # Skipping the images silently would make the next sync close their
+        # tickets as "no longer found" - abort instead.
+        logger.error(
+            "Trivy image scans are not supported by the '%s' executor; "
+            "set TRIVY_IMAGE_SCAN=false or use SCAN_EXECUTOR=docker",
+            executor.name,
+        )
         return None
 
-    scan_path = f"/scan/{repo.name}"
     report_name = f"trivy-{timestamp()}.json"
-    report_docker = f"/reports/{repo.name}/trivy/{report_name}"
     previous_report = _latest_trivy_report(report_dir)
 
-    # Create the report directories in the container (writable, so that the
-    # merged report can also be replaced during a native run)
-    make_writable_dirs(
-        container,
-        [f"/reports/{repo.name}/trivy", f"/reports/{repo.name}/{TRIVY_IMAGE_SUBDIR}"],
-    )
-
     severity = os.getenv("TRIVY_SEVERITY", "CRITICAL,HIGH,MEDIUM")
-    _ok, _output = run_cmd(
-        [
-            "docker",
-            "exec",
-            container,
-            "trivy",
-            "fs",
-            "--insecure",
-            "--severity",
-            severity,
-            "--format",
-            "json",
-            "--output",
-            report_docker,
-            "--skip-java-db-update",
-            scan_path,
-        ],
-        f"trivy-{repo.name}",
-        timeout=600,
+    executor.trivy_fs(
+        repo.name, REPOS_DIR / repo.name, report_dir, report_name, severity
     )
 
     report_path = report_dir / "trivy" / report_name
@@ -113,16 +82,13 @@ def run_trivy(repo: RepositoryConfig, report_dir: Path) -> Path | None:
         logger.warning("Trivy report not found: %s", report_path)
         return None
 
-    if os.getenv("TRIVY_IMAGE_SCAN", "true").lower() not in ("0", "false", "no"):
+    if image_scan:
         _add_image_scans(repo, report_path, previous_report, severity)
 
     logger.info("Trivy Report: %s", report_path)
     return report_path
 
 
-# Temporary individual reports of the image scans (merged into the Trivy
-# report and deleted afterwards).
-TRIVY_IMAGE_SUBDIR = "trivy_images"
 TRIVY_IMAGE_TIMEOUT = int(os.getenv("TRIVY_IMAGE_TIMEOUT", "900"))
 TRIVY_IMAGE_MAX = int(os.getenv("TRIVY_IMAGE_MAX", "40"))
 # Marker on every result from an image scan - allows finding an image's
@@ -179,38 +145,11 @@ def _previous_image_results(previous_report: Path | None) -> dict[str, list[dict
     return carried
 
 
-def _scan_image(container: str, repo_name: str, image: str, index: int, severity: str):
+def _scan_image(repo_name: str, image: str, index: int, severity: str):
     """Scans an image; returns (results, error text)."""
-    out_docker = f"/reports/{repo_name}/{TRIVY_IMAGE_SUBDIR}/image-{index}.json"
     out_local = REPORTS_DIR / repo_name / TRIVY_IMAGE_SUBDIR / f"image-{index}.json"
-    ok, output = run_cmd(
-        [
-            "docker",
-            "exec",
-            container,
-            "trivy",
-            "image",
-            "--insecure",
-            # First the registry (current state of the tag), then the local
-            # Docker daemon (e.g. locally built or already pulled images).
-            "--image-src",
-            "remote,docker",
-            "--scanners",
-            "vuln",
-            "--severity",
-            severity,
-            "--format",
-            "json",
-            "--output",
-            out_docker,
-            "--skip-java-db-update",
-            "--skip-version-check",
-            "--timeout",
-            f"{max(TRIVY_IMAGE_TIMEOUT - 30, 60)}s",
-            image,
-        ],
-        f"trivy-image-{repo_name}-{index}",
-        timeout=TRIVY_IMAGE_TIMEOUT,
+    ok, output = get_executor().trivy_image(
+        repo_name, image, index, severity, TRIVY_IMAGE_TIMEOUT
     )
     if not ok or not out_local.exists():
         return None, _image_failure_reason(output)
@@ -255,12 +194,11 @@ def _add_image_scans(
         images = images[:TRIVY_IMAGE_MAX]
     logger.info("Trivy image scan: %d images in %s", len(images), repo.name)
 
-    container = SCANNER_CONTAINERS["trivy"]
     carried = _previous_image_results(previous_report)
     summary: list[dict] = []
     image_results: list[dict] = []
     for index, (image, sources) in enumerate(images):
-        results, error = _scan_image(container, repo.name, image, index, severity)
+        results, error = _scan_image(repo.name, image, index, severity)
         entry = {"image": image, "sources": sources, "status": "scanned"}
         if results is not None:
             image_results.extend(results)
@@ -294,12 +232,7 @@ def _add_image_scans(
     tmp.write_text(json.dumps(data), encoding="utf-8")
     os.replace(tmp, report_path)
 
-    run_as_root(
-        container,
-        ["rm", "-rf", f"/reports/{repo.name}/{TRIVY_IMAGE_SUBDIR}"],
-        "cleanup-trivy-images",
-        timeout=60,
-    )
+    get_executor().cleanup_trivy_images(repo.name)
     scanned = sum(1 for e in summary if e["status"] == "scanned")
     logger.info(
         "Trivy image scan: %d/%d images scanned, %d finding blocks added",
@@ -311,31 +244,16 @@ def _add_image_scans(
 
 def run_osv(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     """Runs OSV-Scanner."""
-    container = SCANNER_CONTAINERS["osv"]
-    if not ensure_container_running(container):
-        logger.error(MSG_CONTAINER_NOT_RUNNING, container)
+    executor = get_executor()
+    if not executor.available("osv"):
         return None
 
-    scan_path = f"/scan/{repo.name}"
     report_name = f"osv-{timestamp()}.json"
     local_report = report_dir / "osv" / report_name
     local_report.parent.mkdir(parents=True, exist_ok=True)
 
-    # OSV writes to stdout instead of --output
-    # Binary is located at /osv-scanner (not in PATH)
-    # stderr is redirected inside the container, only stdout (JSON) is captured
-    _ok, output = run_cmd(
-        [
-            "docker",
-            "exec",
-            container,
-            "sh",
-            "-c",
-            f"/osv-scanner --format json --recursive {scan_path} 2>/dev/null",
-        ],
-        f"osv-{repo.name}",
-        timeout=300,
-    )
+    # OSV writes the report to stdout; the executor returns only stdout
+    _ok, output = executor.osv(repo.name, REPOS_DIR / repo.name)
 
     if output.strip():
         # Extract only the JSON part (OSV may print warnings)
@@ -359,30 +277,17 @@ def run_dependency_check(repo: RepositoryConfig, report_dir: Path) -> Path | Non
     CPE/package URL and thus also finds vendored binaries/JARs that are not
     listed in any lockfile.
     """
-    container = SCANNER_CONTAINERS["dependency_check"]
-    if not ensure_container_running(container):
-        logger.error(MSG_CONTAINER_NOT_RUNNING, container)
+    executor = get_executor()
+    if not executor.available("dependency_check"):
         return None
 
-    # Dependency-Check runs as UID 1000 and creates its subdirectory itself -
-    # that fails on a root-owned folder created on the host side.
-    ensure_report_dir_writable(container, repo.name)
-
     report_name = f"dependency_check-{timestamp()}.json"
-
-    # The scan logic (NVD key, suppressions, report renaming) lives in the
-    # container wrapper so that the API key does not show up in the process list.
-    ok, _output = run_cmd(
-        [
-            "docker",
-            "exec",
-            container,
-            "/scanner/run-scan.sh",
-            repo.name,
-            report_name,
-        ],
-        f"dependency-check-{repo.name}",
-        timeout=int(os.getenv("DC_TIMEOUT", "3600")),
+    ok, _output = executor.dependency_check(
+        repo.name,
+        REPOS_DIR / repo.name,
+        report_dir,
+        report_name,
+        int(os.getenv("DC_TIMEOUT", "3600")),
     )
 
     report_path = report_dir / "dependency_check" / report_name
@@ -400,39 +305,13 @@ def run_dependency_check(repo: RepositoryConfig, report_dir: Path) -> Path | Non
 
 def run_gitleaks(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     """Runs the Gitleaks secret scan."""
-    container = SCANNER_CONTAINERS["gitleaks"]
-    if not ensure_container_running(container):
-        logger.error(MSG_CONTAINER_NOT_RUNNING, container)
+    executor = get_executor()
+    if not executor.available("gitleaks"):
         return None
 
-    scan_path = f"/scan/{repo.name}"
     report_name = f"gitleaks-{timestamp()}.json"
-    report_docker = f"/reports/{repo.name}/gitleaks/{report_name}"
-
-    run_cmd(
-        ["docker", "exec", container, "mkdir", "-p", f"/reports/{repo.name}/gitleaks"],
-        "mkdir-gitleaks",
-    )
-
-    ok, _output = run_cmd(
-        [
-            "docker",
-            "exec",
-            container,
-            "gitleaks",
-            "detect",
-            "--source",
-            scan_path,
-            "--report-format",
-            "json",
-            "--report-path",
-            report_docker,
-            "--no-git",
-            # Secrets never end up in the report (and thus in tickets/AI).
-            "--redact",
-        ],
-        f"gitleaks-{repo.name}",
-        timeout=300,
+    ok, _output = executor.gitleaks(
+        repo.name, REPOS_DIR / repo.name, report_dir, report_name
     )
 
     report_path = report_dir / "gitleaks" / report_name
@@ -453,8 +332,6 @@ def run_gitleaks(repo: RepositoryConfig, report_dir: Path) -> Path | None:
 
 
 ZAP_TIMEOUT = int(os.getenv("ZAP_TIMEOUT", "3600"))
-# zap_scan.py scan types per deployment setting zap_scan_type
-_ZAP_TYPES = {"baseline": "spider", "full": "full", "api": "full"}
 
 
 def run_zap(repo: RepositoryConfig, report_dir: Path) -> Path | None:
@@ -468,36 +345,22 @@ def run_zap(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     if not targets:
         logger.info("ZAP: no enabled deployments configured for %s", repo.name)
         return None
-    container = SCANNER_CONTAINERS["zap"]
-    if not ensure_container_running(container):
-        logger.error(MSG_CONTAINER_NOT_RUNNING, container)
+    executor = get_executor()
+    if not executor.available("zap"):
         return None
 
-    zap_dir = f"/zap/reports/{repo.name}/zap"
-    make_writable_dirs(container, [zap_dir])
+    executor.zap_prepare(repo.name)
     stamp = timestamp()
     results = []
     for index, deployment in enumerate(targets):
         name = f"zap-target-{stamp}-{index}.json"
-        run_cmd(
-            [
-                "docker",
-                "exec",
-                "-e",
-                "ZAP_HOST=localhost",
-                "-e",
-                "ZAP_PORT=8080",
-                container,
-                "python3",
-                "/zap/scripts/zap_scan.py",
-                deployment.url,
-                "--type",
-                _ZAP_TYPES.get(deployment.zap_scan_type, "spider"),
-                "--output",
-                f"{zap_dir}/{name}",
-            ],
+        executor.zap_scan(
+            repo.name,
             f"zap-{repo.name}-{deployment.name}",
-            timeout=ZAP_TIMEOUT,
+            deployment.url,
+            deployment.zap_scan_type,
+            name,
+            ZAP_TIMEOUT,
         )
         partial = report_dir / "zap" / name
         if partial.exists():
@@ -522,7 +385,11 @@ def run_unused_deps(repo: RepositoryConfig, report_dir: Path) -> Path | None:
 
     Runs on the host (not in Docker) because the tools analyze the locally
     checked-out repo copy as well as the installed Python/Node environment.
+    The native executor skips it (nothing is reported, so nothing is closed).
     """
+    if not get_executor().available("unused_deps"):
+        return None
+
     # Imported here to avoid a circular dependency
     # pylint: disable-next=import-outside-toplevel
     from scripts.run_unused_deps import (
@@ -591,32 +458,12 @@ def run_sonarqube_scan(repo: RepositoryConfig) -> bool:
     repo_path = REPOS_DIR / repo.name
     project_key = repo.name.lower()  # SonarQube key is lowercase
 
-    # Run sonar-scanner-cli in the Docker network
-    ok, _output = run_cmd(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--network",
-            os.getenv("NETWORK_NAME", "devsecops-net"),
-            "-v",
-            f"{host_path(repo_path)}:/usr/src",
-            SONAR_SCANNER_IMAGE,
-            f"-Dsonar.projectKey={project_key}",
-            f"-Dsonar.projectName={repo.name}",
-            f"-Dsonar.host.url={sonar_url}",
-            f"-Dsonar.token={sonar_token}",
-            "-Dsonar.sources=.",
-            # A repo's own sonar-project.properties is often tailored to the
-            # layout of its build pipeline (e.g. paths prefixed with the
-            # project folder). If the test paths do not exist in the shallow
-            # clone, the scanner fails hard with "Invalid value of
-            # sonar.tests". Overridden as empty, it analyzes everything as
-            # source code.
-            "-Dsonar.tests=",
-        ],
-        f"sonarqube-{repo.name}",
-        timeout=SONAR_TIMEOUT,
+    executor = get_executor()
+    if not executor.available("sonarqube"):
+        return False
+
+    ok, _output = executor.sonarqube(
+        repo.name, repo_path, project_key, sonar_url, sonar_token, SONAR_TIMEOUT
     )
     return ok
 

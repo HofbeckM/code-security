@@ -3,9 +3,11 @@
 import json
 from pathlib import Path
 
+from scripts.finding_identity import sca_key
 from scripts.findings import parse_reports
 from scripts.sarif import export_sarif
 from scripts.trackers import gate_severity_counts
+from scripts.trackers.engine import SyncPolicy, Ticket, plan_sync
 
 
 def vulnerability(advisory: str, package: str, version: str, severity="HIGH") -> dict:
@@ -106,3 +108,53 @@ def test_the_same_advisory_in_two_source_files_stays_two_findings(tmp_path):
     findings, _counts, _complete = parse_reports(tmp_path)
 
     assert len(findings) == 2
+
+
+# --- tickets and accepted risks from before the copies were merged --------
+
+
+def _key_before_merging(path: str) -> str:
+    """The incident key the scan produced for one copy before copies were merged."""
+    return sca_key("cve", "CVE-2030-0001", f"{path}|libfoo|1.0.0")
+
+
+def _stored(path: str, status: str, ticket_id: int = 1) -> Ticket:
+    return Ticket(
+        id=ticket_id,
+        dedup_key=_key_before_merging(path),
+        status=status,
+        auto_closed=False,
+        title="[Trivy] CVE-2030-0001: libfoo 1.0.0",
+        tools={"trivy"},
+    )
+
+
+def test_an_existing_ticket_of_a_copy_is_found_by_its_old_key(tmp_path):
+    write_trivy(tmp_path, [(copy, [SYNTHETIC]) for copy in COPIES])
+    findings, _counts, complete = parse_reports(tmp_path)
+    stored = [_stored(COPIES[0], "open")]
+
+    plan = plan_sync(findings, stored, complete, SyncPolicy())
+
+    assert not plan.create and not plan.close
+    assert [t.id for t, _f in plan.update] == [1]
+
+
+def test_an_accepted_risk_of_a_copy_stays_accepted(tmp_path):
+    write_trivy(tmp_path, [(copy, [SYNTHETIC]) for copy in COPIES])
+    findings, _counts, complete = parse_reports(tmp_path)
+    stored = [_stored(COPIES[2], "risk-accepted")]
+
+    plan = plan_sync(findings, stored, complete, SyncPolicy())
+
+    assert not plan.create and not plan.reopen and not plan.close
+    assert plan.accepted_keys == {findings[0]["_dedup_key"]}
+
+
+def test_a_ticket_of_a_single_copy_is_still_found_when_it_is_the_only_one(tmp_path):
+    write_trivy(tmp_path, [(COPIES[3], [SYNTHETIC])])
+    findings, _counts, complete = parse_reports(tmp_path)
+
+    plan = plan_sync(findings, [_stored(COPIES[3], "open")], complete, SyncPolicy())
+
+    assert not plan.create and not plan.close

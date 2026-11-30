@@ -70,9 +70,20 @@ elif [ -n "${NVD_API_KEY:-}" ]; then
     # The key goes into a property file (mode 0600), not into the argument
     # list: arguments are visible in the process list and the command line is
     # logged below.
-    PROPERTY_FILE="$(umask 077 && mktemp /tmp/dc-XXXXXX.properties)"
+    # The template ends in XXXXXX because the BusyBox mktemp of this image
+    # rejects anything else. Without a property file the scan must not start.
+    PROPERTY_FILE="$(umask 077 && mktemp /tmp/dc-props.XXXXXX)" || PROPERTY_FILE=""
+    if [ -z "$PROPERTY_FILE" ] || [ ! -f "$PROPERTY_FILE" ]; then
+        echo "[dependency-check] ERROR: cannot create the property file" \
+             "for the NVD API key (mktemp failed); not starting the scan." >&2
+        exit 1
+    fi
     trap 'rm -f "$PROPERTY_FILE"' EXIT
-    printf 'nvd.api.key=%s\n' "$NVD_API_KEY" > "$PROPERTY_FILE"
+    if ! printf 'nvd.api.key=%s\n' "$NVD_API_KEY" > "$PROPERTY_FILE"; then
+        echo "[dependency-check] ERROR: cannot write the property file" \
+             "for the NVD API key; not starting the scan." >&2
+        exit 1
+    fi
     set -- "$@" --propertyfile "$PROPERTY_FILE"
     echo "[dependency-check] NVD source: REST API (NVD_API_KEY set)"
 else

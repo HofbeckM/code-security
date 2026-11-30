@@ -172,7 +172,23 @@ done
 """
 
 
-def test_dependency_check_wrapper_keeps_the_nvd_key_out_of_argv_and_log(tmp_path):
+BUSYBOX_MKTEMP = """#!/bin/sh
+# Like the BusyBox applet of the Dependency-Check image: the template must end
+# in XXXXXX, otherwise "Invalid argument".
+for last; do :; done
+case "$last" in
+  *XXXXXX) exec /usr/bin/mktemp "$@" ;;
+  *) echo "mktemp: : Invalid argument" >&2; exit 1 ;;
+esac
+"""
+BROKEN_MKTEMP = """#!/bin/sh
+echo "mktemp: read-only file system" >&2
+exit 1
+"""
+
+
+def run_dc_wrapper(tmp_path: Path, mktemp: str | None):
+    """Runs the wrapper with a stub scanner; returns (result, stub log path)."""
     stub = tmp_path / "dependency-check.sh"
     stub.write_text(DC_STUB, encoding="utf-8")
     stub.chmod(0o755)
@@ -185,8 +201,15 @@ def test_dependency_check_wrapper_keeps_the_nvd_key_out_of_argv_and_log(tmp_path
     wrapper = tmp_path / "run-scan.sh"
     wrapper.write_text(script, encoding="utf-8")
     (tmp_path / "scan" / "demo").mkdir(parents=True)
+    path = os.environ["PATH"]
+    if mktemp is not None:
+        (tmp_path / "bin").mkdir()
+        shim = tmp_path / "bin" / "mktemp"
+        shim.write_text(mktemp, encoding="utf-8")
+        shim.chmod(0o755)
+        path = f"{tmp_path / 'bin'}:{path}"
     env = {
-        "PATH": os.environ["PATH"],
+        "PATH": path,
         "NVD_API_KEY": NVD_KEY,
         "DC_SCAN_PATH": str(tmp_path / "scan" / "demo"),
         "DC_OUT_DIR": str(tmp_path / "out"),
@@ -194,19 +217,36 @@ def test_dependency_check_wrapper_keeps_the_nvd_key_out_of_argv_and_log(tmp_path
         "STUB_MODE": str(tmp_path / "mode"),
         "STUB_PATH": str(tmp_path / "path"),
     }
-    result = subprocess.run(
+    return subprocess.run(
         ["sh", str(wrapper), "demo", "report.json"],
         env=env,
         capture_output=True,
         text=True,
         check=False,
     )
+
+
+@pytest.mark.parametrize("mktemp", [None, BUSYBOX_MKTEMP])
+def test_dependency_check_wrapper_keeps_the_nvd_key_out_of_argv_and_log(
+    tmp_path, mktemp
+):
+    result = run_dc_wrapper(tmp_path, mktemp)
+
     assert result.returncode == 0, result.stderr
     assert NVD_KEY not in result.stdout + result.stderr
     assert "ARGS:" in result.stdout and "--propertyfile" in result.stdout
     assert f"nvd.api.key={NVD_KEY}" in (tmp_path / "copy").read_text(encoding="utf-8")
     assert (tmp_path / "mode").read_text(encoding="utf-8").strip() == "600"
     assert not Path((tmp_path / "path").read_text(encoding="utf-8").strip()).exists()
+
+
+def test_dependency_check_wrapper_fails_closed_without_a_property_file(tmp_path):
+    result = run_dc_wrapper(tmp_path, BROKEN_MKTEMP)
+
+    assert result.returncode != 0
+    assert "ERROR" in result.stderr and "property file" in result.stderr
+    assert NVD_KEY not in result.stdout + result.stderr
+    assert "ARGS:" not in result.stdout  # the scanner never started
 
 
 # --------------------------------------------------------------------------

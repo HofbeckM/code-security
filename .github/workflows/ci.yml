@@ -24,6 +24,8 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies (exactly as locked)
         run: uv sync --frozen --all-extras
+      - name: Update tool configuration is generated and in sync
+        run: uv run python -m scripts.dependency_updates --check
       - name: ruff
         run: uv run ruff check scripts utils tests scanners
       - name: black

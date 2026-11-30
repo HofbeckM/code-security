@@ -189,6 +189,9 @@ lint: ## Runs linting (ruff + pylint)
 	$(PYTHON) -m ruff check scripts/ utils/ scanners/
 	PYTHONPATH=. $(PYTHON) -m pylint scripts/ utils/ scanners/
 
+deps-config: ## Generates renovate.json / .github/dependabot.yml from config/dependency-updates.yaml
+	$(PYTHON) -m scripts.dependency_updates
+
 test: ## Runs tests
 	$(PYTHON) -m pytest tests/ -v
 

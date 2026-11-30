@@ -1,0 +1,151 @@
+# =============================================================================
+# Dependency update automation - single source of truth
+# =============================================================================
+# Chooses which tool opens update pull requests and generates its
+# configuration. Edit this file, then run `make deps-config`; never edit the
+# generated files by hand (CI fails when they are out of sync):
+#   renovate.json            (tool: renovate | both)
+#   .github/dependabot.yml   (tool: dependabot | both)
+#
+# tool
+#   both        Dependabot owns the areas marked `owner: dependabot`, Renovate
+#               owns the rest. Every area has exactly one owner, so no
+#               dependency gets two pull requests. (default)
+#   renovate    Renovate owns every area.
+#   dependabot  Dependabot owns the areas it supports. The generator lists the
+#               areas that are then NOT updated automatically.
+#   none        No update tool; both generated files are removed.
+#
+# No token and no platform setting belongs here. Running Renovate is described
+# in docs/dependency-updates.md.
+# =============================================================================
+
+tool: both
+
+# daily | weekly | monthly
+schedule: weekly
+
+# Maximum number of open update pull requests (per ecosystem for Dependabot,
+# in total for Renovate).
+open_pull_requests_limit: 5
+
+# Optional groups: one pull request per group instead of one per dependency.
+# Each entry: {name, area, update_types} with update_types of major, minor,
+# patch. Example:
+#   - name: actions-minor-and-patch
+#     area: github-actions
+#     update_types: [minor, patch]
+groups: []
+
+# Managed areas. `owner` is used with tool "both"; `dependabot` is the
+# Dependabot ecosystem (absent = Dependabot cannot update this area).
+areas:
+  - id: python-uv
+    description: Python dependencies in pyproject.toml and uv.lock
+    owner: dependabot
+    dependabot:
+      ecosystem: uv
+      directories: [/]
+    renovate:
+      manager: pep621
+
+  - id: docker-from
+    description: FROM lines of the Dockerfiles below deployment/* and scanners/*
+    owner: dependabot
+    dependabot:
+      ecosystem: docker
+      directories: [/deployment/*, /scanners/*]
+    renovate:
+      manager: dockerfile
+      directories: [deployment/*, scanners/*]
+
+  - id: github-actions
+    description: Actions used by the workflows
+    owner: dependabot
+    dependabot:
+      ecosystem: github-actions
+      directories: [/]
+    renovate:
+      manager: github-actions
+
+  - id: compose-images
+    description: Third-party image tags and digests in the Compose files, including the end-to-end test stack
+    owner: renovate
+    renovate:
+      manager: docker-compose
+
+  - id: agent-base-image
+    description: Base image digest of the CI agent image
+    owner: renovate
+    renovate:
+      manager: dockerfile
+      file: agent/Dockerfile
+
+  # Every `ARG <NAME>_VERSION` of agent/Dockerfile needs exactly one entry
+  # here, and its `<NAME>_SHA256` / `<NAME>_SHA512` is named under `checksum`.
+  # Renovate raises the version only; the checksum stays stale until a person
+  # takes the new one from the vendor, and the image build fails on the
+  # mismatch (agent/fetch-verified.sh). That is intended: a new version must
+  # never be built with an old checksum.
+  - id: agent-tool-versions
+    description: Pinned tool downloads of agent/Dockerfile (version plus checksum)
+    owner: renovate
+    renovate:
+      manager: regex
+      file: agent/Dockerfile
+      tools:
+        - arg: AZP_AGENT_VERSION
+          checksum: AZP_AGENT_SHA256
+          datasource: github-releases
+          package: microsoft/azure-pipelines-agent
+          extract_version: "^v(?<version>.+)$"
+        - arg: TRIVY_VERSION
+          checksum: TRIVY_SHA256
+          datasource: github-releases
+          package: aquasecurity/trivy
+          extract_version: "^v(?<version>.+)$"
+        - arg: GITLEAKS_VERSION
+          checksum: GITLEAKS_SHA256
+          datasource: github-releases
+          package: gitleaks/gitleaks
+          extract_version: "^v(?<version>.+)$"
+        - arg: OSV_SCANNER_VERSION
+          checksum: OSV_SCANNER_SHA256
+          datasource: github-releases
+          package: google/osv-scanner
+          extract_version: "^v(?<version>.+)$"
+        - arg: DEPENDENCY_CHECK_VERSION
+          checksum: DEPENDENCY_CHECK_SHA256
+          datasource: github-releases
+          package: dependency-check/DependencyCheck
+          extract_version: "^v(?<version>.+)$"
+        - arg: SONAR_SCANNER_VERSION
+          checksum: SONAR_SCANNER_SHA256
+          datasource: github-tags
+          package: SonarSource/sonar-scanner-cli
+        - arg: DOTNET_SONARSCANNER_VERSION
+          checksum: DOTNET_SONARSCANNER_SHA256
+          datasource: github-releases
+          package: SonarSource/sonar-scanner-msbuild
+        - arg: DOTNET_SDK_VERSION
+          checksum: DOTNET_SDK_SHA512
+          datasource: dotnet-version
+          package: dotnet-sdk
+          # Stay on the LTS line this image is built on.
+          allowed_versions: "<11"
+        # The JDK version appears twice: as "21.0.13.1_2" in the file name and
+        # as "jdk-21.0.13.1%2B2" in the release path. `release_arg` names the
+        # second ARG, which is rewritten together with the first one.
+        - arg: JDK_VERSION
+          release_arg: JDK_RELEASE
+          checksum: JDK_SHA256
+          datasource: github-releases
+          package: adoptium/temurin21-binaries
+          extract_version: "^jdk-(?<version>.+)$"
+          versioning: 'regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(\.(?<build>\d+))?[_+](?<revision>\d+)$'
+        - arg: NODE_VERSION
+          checksum: NODE_SHA256
+          datasource: node-version
+          package: node
+          # Stay on the LTS line this image is built on.
+          allowed_versions: "<25"

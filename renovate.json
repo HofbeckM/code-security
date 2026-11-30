@@ -1,0 +1,225 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "generated - edit config/dependency-updates.yaml, then run `make deps-config`"
+  ],
+  "extends": [
+    "config:recommended",
+    "schedule:weekly"
+  ],
+  "prConcurrentLimit": 5,
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**"
+  ],
+  "enabledManagers": [
+    "custom.regex",
+    "docker-compose",
+    "dockerfile"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": [
+        "AZP_AGENT_VERSION in agent/Dockerfile"
+      ],
+      "managerFilePatterns": [
+        "/^agent/Dockerfile$/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "microsoft/azure-pipelines-agent",
+      "depTypeTemplate": "agent-tool",
+      "matchStrings": [
+        "ARG AZP_AGENT_VERSION=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "TRIVY_VERSION in agent/Dockerfile"
+      ],
+      "managerFilePatterns": [
+        "/^agent/Dockerfile$/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "aquasecurity/trivy",
+      "depTypeTemplate": "agent-tool",
+      "matchStrings": [
+        "ARG TRIVY_VERSION=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "GITLEAKS_VERSION in agent/Dockerfile"
+      ],
+      "managerFilePatterns": [
+        "/^agent/Dockerfile$/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "gitleaks/gitleaks",
+      "depTypeTemplate": "agent-tool",
+      "matchStrings": [
+        "ARG GITLEAKS_VERSION=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "OSV_SCANNER_VERSION in agent/Dockerfile"
+      ],
+      "managerFilePatterns": [
+        "/^agent/Dockerfile$/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "google/osv-scanner",
+      "depTypeTemplate": "agent-tool",
+      "matchStrings": [
+        "ARG OSV_SCANNER_VERSION=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "DEPENDENCY_CHECK_VERSION in agent/Dockerfile"
+      ],
+      "managerFilePatterns": [
+        "/^agent/Dockerfile$/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "dependency-check/DependencyCheck",
+      "depTypeTemplate": "agent-tool",
+      "matchStrings": [
+        "ARG DEPENDENCY_CHECK_VERSION=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "SONAR_SCANNER_VERSION in agent/Dockerfile"
+      ],
+      "managerFilePatterns": [
+        "/^agent/Dockerfile$/"
+      ],
+      "datasourceTemplate": "github-tags",
+      "depNameTemplate": "SonarSource/sonar-scanner-cli",
+      "depTypeTemplate": "agent-tool",
+      "matchStrings": [
+        "ARG SONAR_SCANNER_VERSION=(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "DOTNET_SONARSCANNER_VERSION in agent/Dockerfile"
+      ],
+      "managerFilePatterns": [
+        "/^agent/Dockerfile$/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "SonarSource/sonar-scanner-msbuild",
+      "depTypeTemplate": "agent-tool",
+      "matchStrings": [
+        "ARG DOTNET_SONARSCANNER_VERSION=(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "DOTNET_SDK_VERSION in agent/Dockerfile"
+      ],
+      "managerFilePatterns": [
+        "/^agent/Dockerfile$/"
+      ],
+      "datasourceTemplate": "dotnet-version",
+      "depNameTemplate": "dotnet-sdk",
+      "depTypeTemplate": "agent-tool",
+      "matchStrings": [
+        "ARG DOTNET_SDK_VERSION=(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "JDK_VERSION in agent/Dockerfile"
+      ],
+      "managerFilePatterns": [
+        "/^agent/Dockerfile$/"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "adoptium/temurin21-binaries",
+      "depTypeTemplate": "agent-tool",
+      "autoReplaceStringTemplate": "ARG JDK_VERSION={{{replace '[+]' '_' newValue}}}\nARG JDK_RELEASE=jdk-{{{replace '[+]' '%2B' newValue}}}",
+      "matchStrings": [
+        "ARG JDK_VERSION=(?<currentValue>\\S+)\\nARG JDK_RELEASE=\\S+"
+      ],
+      "extractVersionTemplate": "^jdk-(?<version>.+)$",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(\\.(?<build>\\d+))?[_+](?<revision>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "NODE_VERSION in agent/Dockerfile"
+      ],
+      "managerFilePatterns": [
+        "/^agent/Dockerfile$/"
+      ],
+      "datasourceTemplate": "node-version",
+      "depNameTemplate": "node",
+      "depTypeTemplate": "agent-tool",
+      "matchStrings": [
+        "ARG NODE_VERSION=(?<currentValue>\\S+)"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "automerge": false,
+      "labels": [
+        "checksum-update-required"
+      ],
+      "prBodyNotes": [
+        "The checksum next to this version is NOT updated. Replace it with the vendor's value before merging; the image build fails on a mismatch."
+      ]
+    },
+    {
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDepNames": [
+        "dotnet-sdk"
+      ],
+      "allowedVersions": "<11"
+    },
+    {
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDepNames": [
+        "node"
+      ],
+      "allowedVersions": "<25"
+    },
+    {
+      "description": [
+        "docker-from is updated by Dependabot"
+      ],
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchFileNames": [
+        "deployment/*/Dockerfile",
+        "scanners/*/Dockerfile"
+      ],
+      "enabled": false
+    }
+  ]
+}

@@ -9,7 +9,7 @@
 # function from both sides. Drop it once upstream fixes this - the "grep -q"
 # then makes the build fail instead of silently doing nothing.
 # =============================================================================
-FROM faradaysec/faraday:5.22.0@sha256:25e8f4e3ace1e550398db90109a50eaffcede30d9ef17003fe1247a4f80b3938
+FROM faradaysec/faraday:5.26.0@sha256:1908fae8881332baaf888359db5e0f790829476ecf44e8999a6d1646a668659a
 
 # CVE-2026-111497 (Brotli decoder): the upstream image contains libbrotli1
 # 1.0.9-2+b6, Debian 12 ships the fix as 1.0.9-2+deb12u1.

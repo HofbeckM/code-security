@@ -81,7 +81,9 @@ def test_scanner_images_do_not_end_as_root(dockerfile):
 
 def _service_block(name: str) -> str:
     text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    match = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  \S|^\S)", text, re.M | re.S)
+    match = re.search(
+        rf"^  {re.escape(name)}:\n(.*?)(?=^  \S|^\S)", text, re.MULTILINE | re.DOTALL
+    )
     assert match, name
     return match.group(1)
 

@@ -306,3 +306,16 @@ def test_late_load_dotenv_does_not_restore_write_credentials(monkeypatch, tmp_pa
     assert not any(os.environ.get(n) for n in ci_workspace.WRITE_CREDENTIALS)
     assert os.environ["HARMLESS_SETTING"] == "kept"
     monkeypatch.delenv("HARMLESS_SETTING")
+
+
+# --------------------------------------------------------------------------
+# CI: the container based end-to-end tests stay out of the normal test run
+# --------------------------------------------------------------------------
+
+
+def test_the_ci_test_step_deselects_the_end_to_end_tests():
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    steps = [line for line in text.splitlines() if "pytest" in line and "run:" in line]
+    assert steps
+    for line in steps:
+        assert '-m "not e2e"' in line

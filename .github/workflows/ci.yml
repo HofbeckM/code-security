@@ -31,7 +31,7 @@ jobs:
       - name: pylint
         run: PYTHONPATH=. uv run pylint scripts utils tests scanners/zap/scripts
       - name: pytest
-        run: uv run pytest tests -q -o addopts="" --cov=scripts --cov=utils --cov-report=term
+        run: uv run pytest tests -q -o addopts="" -m "not e2e" --cov=scripts --cov=utils --cov-report=term
 
   compose:
     name: Validate Compose files

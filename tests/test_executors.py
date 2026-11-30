@@ -246,3 +246,78 @@ def test_native_unused_deps_is_skipped_with_warning(native_env, caplog):
 def test_docker_executor_keeps_unused_deps_available(monkeypatch):
     monkeypatch.delenv("SCAN_EXECUTOR", raising=False)
     assert get_executor().available("unused_deps") is True
+
+
+# --------------------------------------------------------------------------
+#
+# --------------------------------------------------------------------------
+
+
+def test_native_dependency_check_applies_the_container_suppressions(native_env):
+    """S5: the same suppression file as the container wrapper."""
+    report_dir, _bin, log = native_env
+    scanners.run_dependency_check(make_repo(), report_dir)
+    line = "\n".join(_logged(log))
+    suppressions = (
+        Path(__file__).parent.parent
+        / "scanners"
+        / "dependency-check"
+        / "config"
+        / "suppressions.xml"
+    )
+    assert suppressions.is_file()
+    assert f"--suppression {suppressions}" in line
+
+
+def test_native_dependency_check_suppression_file_can_be_replaced(
+    native_env, monkeypatch, tmp_path
+):
+    report_dir, _bin, log = native_env
+    own = tmp_path / "own.xml"
+    own.write_text("<suppressions/>", encoding="utf-8")
+    monkeypatch.setenv("DC_SUPPRESSION_FILE", str(own))
+    scanners.run_dependency_check(make_repo(), report_dir)
+    assert f"--suppression {own}" in "\n".join(_logged(log))
+
+
+CWD_STUB = """#!/bin/sh
+pwd >> "$STUB_CWD"
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--output" ]; then echo '{"Results": []}' > "$2"; fi
+  shift
+done
+exit 0
+"""
+
+
+def test_native_scanners_do_not_run_in_the_working_directory(
+    native_env, monkeypatch, tmp_path
+):
+    """S4: trivy.yaml/.trivyignore of the current directory must not be read."""
+    report_dir, bin_dir, _log = native_env
+    cwd_log = tmp_path / "cwd.log"
+    monkeypatch.setenv("STUB_CWD", str(cwd_log))
+    (bin_dir / "trivy").write_text(CWD_STUB, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    scanners.run_trivy(make_repo(), report_dir)
+    ran_in = cwd_log.read_text(encoding="utf-8").strip()
+    assert ran_in and Path(ran_in).resolve() != tmp_path.resolve()
+    assert not Path(ran_in).exists()  # the empty directory is removed again
+
+
+def test_native_osv_without_packages_is_a_skip_not_a_failure(native_env):
+    """S2: osv-scanner exits 128 with empty stdout if there is nothing to scan."""
+    report_dir, bin_dir, _log = native_env
+    (bin_dir / "osv-scanner").write_text("#!/bin/sh\nexit 128\n", encoding="utf-8")
+    scanners.SKIPPED_SCANNERS.clear()
+    assert scanners.run_osv(make_repo(), report_dir) is None
+    assert scanners.SKIPPED_SCANNERS == {"osv"}
+    scanners.SKIPPED_SCANNERS.clear()
+
+
+def test_native_osv_crash_is_not_a_skip(native_env):
+    report_dir, bin_dir, _log = native_env
+    (bin_dir / "osv-scanner").write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
+    scanners.SKIPPED_SCANNERS.clear()
+    assert scanners.run_osv(make_repo(), report_dir) is None
+    assert not scanners.SKIPPED_SCANNERS

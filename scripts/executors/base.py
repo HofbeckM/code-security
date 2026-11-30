@@ -16,6 +16,9 @@ TRIVY_IMAGE_SUBDIR = "trivy_images"
 
 RunResult = tuple[bool, str]
 
+# Exit code of osv-scanner if the source contains nothing it can scan.
+OSV_NO_PACKAGES_EXIT = 128
+
 
 def trivy_report_args(severity: str, output: str) -> list[str]:
     """Trivy arguments selecting severities and the JSON report file."""
@@ -63,6 +66,16 @@ class Executor(ABC):
     # Whether Trivy image scans (registry/daemon access) are possible.
     supports_image_scans = False
 
+    # Whether the scanners see the host file system (a link to a checkout
+    # works) or run in containers that only see mounted directories.
+    shares_host_paths = False
+
+    # Scanners this executor deliberately does not run (not a failure).
+    skipped_scanners: frozenset[str] = frozenset()
+
+    # Set by osv(): the last call found no package source to scan.
+    osv_found_no_packages = False
+
     @abstractmethod
     def available(self, scanner: str) -> bool:
         """
@@ -86,7 +99,11 @@ class Executor(ABC):
 
     @abstractmethod
     def osv(self, repo_name: str, repo_path: Path) -> RunResult:
-        """OSV scan; the JSON report is the returned output (stdout only)."""
+        """
+        OSV scan; the JSON report is the returned output (stdout only).
+
+        Sets ``osv_found_no_packages`` if there was nothing to scan.
+        """
 
     @abstractmethod
     def dependency_check(  # pylint: disable=too-many-arguments,too-many-positional-arguments

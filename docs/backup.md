@@ -47,12 +47,14 @@ Properties:
 ## Restore
 
 ```sh
-sh scripts/backup.sh restore /srv/backups/defectdojo/defectdojo-20260101T000000Z
+sh scripts/backup.sh restore /srv/backups/defectdojo/defectdojo-20260101T000000Z --yes
 ```
 
-Restore verifies the checksums, then replaces the database content and the
-media directory. If the target already holds findings or media files, it
-refuses and exits non-zero; repeat with `--yes` to overwrite on purpose.
+Restore verifies the checksums, then replaces the whole database (users,
+products, API tokens, settings, findings) and the media directory. It always
+requires `--yes`, even for an instance that looks empty: a fresh instance
+already holds the administrator account created by the initializer. Without
+`--yes` it prints what the target holds, exits non-zero and changes nothing.
 
 Recommended procedure on a new host:
 

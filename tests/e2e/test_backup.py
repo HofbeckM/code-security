@@ -3,7 +3,7 @@
 Backs up a populated instance (database and uploaded files), starts a fresh
 instance, restores into it, and compares the findings and the media files.
 Also covers the safety properties: restrictive permissions, no valid backup
-after an abort, and no overwrite of a non-empty instance without ``--yes``.
+after an abort, and no restore (not even into a fresh instance) without ``--yes``.
 
     .venv/bin/python -m pytest -m e2e tests/e2e/test_backup.py -v
 """
@@ -208,7 +208,7 @@ def test_backup_and_restore_into_fresh_instance(tmp_path):
         for path in backup.iterdir():
             assert _mode(path) == 0o600, path
 
-        # a populated instance is not overwritten without --yes
+        # a populated instance is not overwritten without --yes either
         refused = _run(_env(backups), "restore", str(backup))
         assert refused.returncode != 0
         assert "--yes" in refused.stderr
@@ -216,7 +216,13 @@ def test_backup_and_restore_into_fresh_instance(tmp_path):
 
     with defectdojo_instance() as fresh:
         assert _titles(fresh.admin) == []
-        restored = _run(_env(backups), "restore", str(backup))
+        # even an empty-looking instance is not touched without --yes
+        refused = _run(_env(backups), "restore", str(backup))
+        assert refused.returncode != 0
+        assert "--yes" in refused.stderr
+        assert _titles(fresh.admin) == []
+
+        restored = _run(_env(backups), "restore", str(backup), "--yes")
         assert restored.returncode == 0, restored.stderr
 
         # the restored database carries the old admin token
@@ -224,8 +230,6 @@ def test_backup_and_restore_into_fresh_instance(tmp_path):
         assert _titles(restored_api) == titles
         assert _media() == media
 
-        again = _run(_env(backups), "restore", str(backup))
-        assert again.returncode != 0
         confirmed = _run(_env(backups), "restore", str(backup), "--yes")
         assert confirmed.returncode == 0, confirmed.stderr
         assert _titles(restored_api) == titles

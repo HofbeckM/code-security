@@ -2,7 +2,7 @@
 # Backs up and restores a DefectDojo instance: database dump and media files.
 #
 #   backup.sh [create]            write a new backup below $DD_BACKUP_DIR
-#   backup.sh restore DIR [--yes] restore the backup in DIR
+#   backup.sh restore DIR --yes   restore the backup in DIR (--yes is required)
 #
 # The names default to those of the official DefectDojo compose project and
 # can be overridden through the environment:
@@ -58,7 +58,7 @@ cleanup() {
 }
 
 usage() {
-    echo "usage: backup.sh [create] | backup.sh restore DIR [--yes]" >&2
+    echo "usage: backup.sh [create] | backup.sh restore DIR --yes" >&2
     exit 2
 }
 
@@ -84,7 +84,7 @@ create() {
     echo "backup written: $final"
 }
 
-# Counts what the target holds: findings in the database plus media files.
+# Describes what the target holds: findings in the database plus media files.
 instance_content() {
     tables=$(in_db psql -At \
         -c "SELECT count(*) FROM pg_tables WHERE tablename = 'dojo_finding'")
@@ -95,7 +95,6 @@ instance_content() {
     files=$(dock exec "$DD_BACKUP_MEDIA_CONTAINER" find "$DD_BACKUP_MEDIA_PATH" \
         -type f | wc -l)
     echo "$findings findings, $files media files"
-    [ "$findings" = 0 ] && [ "$files" -eq 0 ]
 }
 
 restore() {
@@ -106,11 +105,11 @@ restore() {
     (cd "$dir" && sha256sum -c "$SUMS" >/dev/null) \
         || fail "checksum mismatch, the backup is damaged"
 
-    if ! content=$(instance_content); then
-        if [ "$confirmed" != yes ]; then
-            fail "refusing to overwrite a non-empty instance ($content); repeat with --yes"
-        fi
-    fi
+    # Restore replaces the whole instance (users, products, tokens, settings,
+    # not only findings), so it never runs without an explicit --yes.
+    content=$(instance_content)
+    [ "$confirmed" = yes ] \
+        || fail "restore overwrites the target instance ($content); repeat with --yes"
     echo "target before restore: $content"
 
     in_db pg_restore --clean --if-exists --no-owner --single-transaction \

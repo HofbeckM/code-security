@@ -554,7 +554,7 @@ services:
   # ============================================================================
   # No Docker socket, not privileged, not root. The scanners run as programs in
   # the container (SCAN_EXECUTOR=native). The workspace is part of the container
-  # and gone with it; only the caches (Trivy and OSV databases, NVD data, NuGet,
+  # and emptied at every start (and after the run); only the caches (Trivy and OSV databases, NVD data, NuGet,
   # npm) live in a host directory that must belong to AGENT_UID:AGENT_GID.
 
   ci-agent:
@@ -565,13 +565,20 @@ services:
     container_name: ci_agent
     profiles:
       - ci-agent
-    init: true
+    # No "init: true": the init process would keep the original environment
+    # (with AZP_TOKEN) readable for the jobs. agent/start.sh runs a supervisor
+    # as PID 1 that hands over the token in memory and reaps child processes.
     user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"
     privileged: false
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # Time to deregister from the pool before the container is killed.
+    stop_grace_period: 60s
+    # Temporary files of a job are gone with every container start.
+    tmpfs:
+      - /tmp:exec,mode=1777
     environment:
       # Only from the environment of the compose call, never written into a file
       # of this repository. AZP_TOKEN: personal access token, scope Agent Pools.
@@ -579,7 +586,9 @@ services:
       AZP_POOL: ${AZP_POOL:-}
       AZP_TOKEN: ${AZP_TOKEN:-}
       AZP_AGENT_NAME: ${AZP_AGENT_NAME:-}
-      AZP_ONCE: ${AZP_ONCE:-false}
+      # One job per container start; the restart policy (docker-compose.local.yml
+      # and .prod.yml) starts the next job with an empty workspace.
+      AZP_ONCE: ${AZP_ONCE:-true}
       # Required while Dependency-Check is active (see AGENT_DEPENDENCY_CHECK).
       NVD_API_KEY: ${NVD_API_KEY:-}
       AGENT_DEPENDENCY_CHECK: ${AGENT_DEPENDENCY_CHECK:-auto}
@@ -587,8 +596,11 @@ services:
       - ${AGENT_CACHE_HOST_DIR:-./agent-cache}:/cache
       # Central configuration (gates, trackers, scanner list), read-only.
       - ./config:/opt/testcenter/config:ro
+    # Own network, not devsecops-net: pipeline steps must not reach the
+    # registry, the reports server, the ZAP API or the databases. Outgoing
+    # traffic (Azure DevOps, scanner databases, package sources) is all it needs.
     networks:
-      - devsecops-net
+      - ci-agent-net
 
   # ============================================================================
   # Local Container Registry
@@ -628,6 +640,9 @@ services:
 networks:
   devsecops-net:
     name: ${NETWORK_NAME:-devsecops-net}
+    driver: bridge
+  ci-agent-net:
+    name: ${AGENT_NETWORK_NAME:-ci-agent-net}
     driver: bridge
 
 # ==============================================================================

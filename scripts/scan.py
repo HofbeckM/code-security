@@ -46,7 +46,13 @@ load_dotenv()
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from scripts import baseline_gate, ci_workspace, git_providers, quality_gate
+from scripts import (
+    baseline_gate,
+    build_profile,
+    ci_workspace,
+    git_providers,
+    quality_gate,
+)
 from scripts.baseline_gate import BaselineRequest
 from scripts.config_manager import (
     SCANNERS,
@@ -811,6 +817,25 @@ def _add_ci_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Name of the quality gate of the central configuration (CI modes)",
     )
+    parser.add_argument(
+        "--build-profile",
+        choices=build_profile.KINDS,
+        default=None,
+        help="Kind of the build profile (CI modes), needs --build-command; "
+        "overrides the profile of the central configuration and of "
+        ".codeanalytics.yml",
+    )
+    parser.add_argument(
+        "--build-command",
+        default=None,
+        help="Build command of the profile; split like a shell would, but run "
+        "without a shell (CI modes)",
+    )
+    parser.add_argument(
+        "--build-dir",
+        default=None,
+        help="Working directory of the build, relative to the checkout (CI modes)",
+    )
     baseline_gate.add_arguments(parser)
     for severity in ("critical", "high", "medium", "low"):
         parser.add_argument(
@@ -842,6 +867,9 @@ def _ci_only_options(args: argparse.Namespace) -> list[str]:
     """Names of the options that only make sense in a CI mode and were given."""
     names = [
         "source",
+        "build_profile",
+        "build_command",
+        "build_dir",
         "quality_gate",
         "baseline_ref",
         "gate_policy",
@@ -881,17 +909,48 @@ def _ci_gate(
     return gate
 
 
-def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
-    """Pipeline run (--ci / --ci-pr) of a checkout; returns the exit code."""
+def _select_build_profile(
+    args: argparse.Namespace, repo: RepositoryConfig, project_file
+) -> tuple[bool, build_profile.BuildProfile | None]:
+    """
+    Build profile of a CI run: command line, then central configuration, then
+    the project file of the checkout. (False, None) if the profile is broken
+    (fail closed); (True, None) = plain scanner run.
+    """
+    try:
+        if project_file.errors:
+            raise build_profile.BuildProfileError("; ".join(project_file.errors))
+        if args.build_profile or args.build_command:
+            return True, build_profile.make_profile(
+                args.build_profile, args.build_command, args.build_dir
+            )
+        if args.build_dir:
+            raise build_profile.BuildProfileError("--build-dir needs --build-command")
+    except build_profile.BuildProfileError as exc:
+        logger.error("Build profile: %s", exc)
+        return False, None
+    return True, repo.build_profile or project_file.build_profile
+
+
+def _ci_options_usable(args: argparse.Namespace) -> bool:
+    """Checks the combination of options of a CI run, logs what is wrong."""
     source = args.source
     if args.all or args.list or source is None or not source.is_dir():
         logger.error("--ci/--ci-pr need --source <checkout> and no --all/--list")
-        return 1
+        return False
     if args.import_only:
         logger.error(
             "--import-only is not available in CI modes: a run only evaluates "
             "its own reports"
         )
+        return False
+    return True
+
+
+def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
+    """Pipeline run (--ci / --ci-pr) of a checkout; returns the exit code."""
+    source = args.source
+    if not _ci_options_usable(args):
         return 1
     project_file = load_project_file(source)
     for warning in project_file.warnings:
@@ -914,6 +973,11 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
     gate = _ci_gate(config, repo, args)
     if gate is None:
         return 1
+    valid, profile = _select_build_profile(args, repo, project_file)
+    if not valid:
+        return 1
+    # The profile never touches the gate: it only changes how SonarQube is run.
+    repo = dataclasses.replace(repo, build_profile=profile)
     mode = CI_PR if args.ci_pr else CI_MAIN
     baseline = baseline_gate.request_from_options(
         args.gate_policy, args.baseline_ref, args.allow_missing_baseline, args.ci_pr
@@ -930,7 +994,7 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
         skip_sonarqube=args.skip_sonarqube,
         baseline=baseline,
     )
-    results["build_profile"] = project_file.build_profile
+    results["build_profile"] = profile.kind if profile else ""
     _print_summary([results])
     return _ci_exit_code(results)
 

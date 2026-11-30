@@ -98,6 +98,13 @@ repositories:
       - osv               # Dependency Vulnerabilities (OSV.dev)
       - unused_deps       # Unused Dependencies & Dead Code
       - zap               # DAST against the deployments
+    # Optional build profile for compiled SonarQube analysis (see
+    # docs/build-profile.md). Used by the CI modes with SCAN_EXECUTOR=native.
+    # build_profile:
+    #   type: dotnet                  # dotnet | cli
+    #   command: [dotnet, build, --no-incremental]
+    #   working_dir: .                # relative to the checkout
+    #   timeout: 1800                 # seconds
     # Deployment URLs for DAST tests (scan type "zap")
     deployments:
       - name: "Test"

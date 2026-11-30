@@ -12,6 +12,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from scripts import build_profile as profiles
 from scripts.executors.base import (
     OSV_NO_PACKAGES_EXIT,
     Executor,
@@ -229,6 +230,37 @@ class NativeExecutor(Executor):
         host_url: str,
         token: str,
         timeout: int,
+        build_profile: profiles.BuildProfile | None = None,
+    ) -> RunResult:
+        if build_profile is None:
+            return self._sonar_scanner(
+                repo_name, repo_path, project_key, host_url, token, timeout
+            )
+        if build_profile.kind == "dotnet":
+            return self._sonar_dotnet(
+                repo_name,
+                repo_path,
+                project_key,
+                host_url,
+                token,
+                timeout,
+                build_profile,
+            )
+        built, output = profiles.run_build(build_profile, repo_path)
+        if not built:
+            return False, output
+        return self._sonar_scanner(
+            repo_name, repo_path, project_key, host_url, token, timeout
+        )
+
+    def _sonar_scanner(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        repo_name: str,
+        repo_path: Path,
+        project_key: str,
+        host_url: str,
+        token: str,
+        timeout: int,
     ) -> RunResult:
         return self._run(
             [
@@ -243,6 +275,59 @@ class NativeExecutor(Executor):
             timeout=timeout,
             # The token travels in the environment, not in the argument list.
             env={**os.environ, "SONAR_TOKEN": token},
+        )
+
+    def _sonar_dotnet(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        repo_name: str,
+        repo_path: Path,
+        project_key: str,
+        host_url: str,
+        token: str,
+        timeout: int,
+        build_profile: profiles.BuildProfile,
+    ) -> RunResult:
+        """
+        ``begin`` -> build command -> ``end`` of the SonarScanner for .NET.
+
+        Only begin and end get the token (in their environment, not in the
+        arguments); the build, which runs code of the scanned repository, does
+        not. A failed build ends the run without ``end``.
+        """
+        scanner = shutil.which("dotnet-sonarscanner")
+        if scanner is None:
+            message = "dotnet-sonarscanner not found on PATH"
+            logger.error("[sonarqube] %s", message)
+            return False, message
+        try:
+            workdir = profiles.resolve_working_dir(repo_path, build_profile.working_dir)
+        except profiles.BuildProfileError as exc:
+            logger.error("[sonarqube] %s", exc)
+            return False, str(exc)
+        step_env = {**profiles.build_environment(), "SONAR_TOKEN": token}
+        label = f"sonarqube-{repo_name}"
+        ok, output = run_cmd(
+            [
+                scanner,
+                *profiles.dotnet_begin_args(project_key, repo_name, host_url),
+            ],
+            f"{label}-begin",
+            timeout=timeout,
+            cwd=workdir,
+            env=step_env,
+        )
+        if not ok:
+            return False, output
+        built, output = profiles.run_build(build_profile, repo_path)
+        if not built:
+            logger.error("[sonarqube] build failed, analysis not completed")
+            return False, output
+        return run_cmd(
+            [scanner, *profiles.dotnet_end_args()],
+            f"{label}-end",
+            timeout=timeout,
+            cwd=workdir,
+            env=step_env,
         )
 
 

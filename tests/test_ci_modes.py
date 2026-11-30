@@ -477,16 +477,18 @@ def write_project_file(source: Path, text: str) -> None:
     (source / ".codeanalytics.yml").write_text(text, encoding="utf-8")
 
 
-def test_project_file_gives_name_and_profile_and_warns_about_gate_keys(tmp_path):
+def test_project_file_gives_name_and_build_profile_and_warns_about_gate_keys(tmp_path):
     write_project_file(
         tmp_path,
-        "project: shop\nbuild_profile: python\nquality_gate: lenient\nhigh_max: 99\n"
-        "colour: red\n",
+        "project: shop\nbuild_profile:\n  type: cli\n  command: [make, build]\n"
+        "quality_gate: lenient\nhigh_max: 99\ncolour: red\n",
     )
 
     loaded = load_project_file(tmp_path)
 
-    assert (loaded.project, loaded.build_profile) == ("shop", "python")
+    assert loaded.project == "shop"
+    assert loaded.build_profile.kind == "cli"
+    assert loaded.build_profile.command == ("make", "build")
     text = " ".join(loaded.warnings)
     assert "'quality_gate' ignored" in text and "'high_max' ignored" in text
     assert "unknown key 'colour'" in text

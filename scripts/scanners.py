@@ -492,7 +492,13 @@ def run_sonarqube_scan(repo: RepositoryConfig, key_suffix: str = "") -> bool:
         return False
 
     ok, _output = executor.sonarqube(
-        repo.name, repo_path, project_key, sonar_url, sonar_token, SONAR_TIMEOUT
+        repo.name,
+        repo_path,
+        project_key,
+        sonar_url,
+        sonar_token,
+        SONAR_TIMEOUT,
+        build_profile=repo.build_profile,
     )
     return ok
 

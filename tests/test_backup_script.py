@@ -1,6 +1,7 @@
 """Tests for scripts/backup.sh with a recording stand-in for docker (no Docker)."""
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -68,3 +69,15 @@ def test_restore_with_yes_replaces_database_and_media(tmp_path, backup):
 
     assert result.returncode == 0, result.stderr
     assert "pg_restore" in calls and "-delete" in calls
+
+
+def test_the_default_backup_directory_is_not_tracked_by_git():
+    default = re.search(r"DD_BACKUP_DIR:-\./([\w-]+)", SCRIPT.read_text()).group(1)
+
+    checked = subprocess.run(
+        ["git", "check-ignore", "-q", f"{default}/defectdojo-x/database.dump"],
+        cwd=SCRIPT.parents[1],
+        check=False,
+    )
+
+    assert checked.returncode == 0, default

@@ -194,3 +194,19 @@ def test_fetch_needs_exactly_three_arguments(arguments):
     )
 
     assert result.returncode == 2
+
+
+def test_the_agent_template_is_root_owned_and_not_writable():
+    assert "chmod 0777 /opt/azp-agent" not in DOCKERFILE
+    assert re.search(r"chown -R root:root /opt/azp-agent", DOCKERFILE)
+    assert re.search(r"chmod -R go-w /opt/azp-agent", DOCKERFILE)
+    # the agent runs from a copy on tmpfs, not from the template
+    assert "AZP_AGENT_TEMPLATE=/opt/azp-agent" in DOCKERFILE
+    assert "AZP_AGENT_DIR=/run/azp-agent" in DOCKERFILE
+
+
+def test_no_directory_with_programs_is_world_writable_in_the_image():
+    for match in re.finditer(r"chmod (0?777|a\+w|o\+w)\b([^\n]*)", DOCKERFILE):
+        paths = match.group(2)
+        assert not re.search(r"/opt/(azp-agent|bin|venv|testcenter/scripts)\b", paths)
+        assert "/usr" not in paths and "/etc" not in paths

@@ -21,17 +21,24 @@
 #   AZP_ONCE=true           run one job, then deregister and exit
 #   AZP_DRY_RUN=true        run all checks and preparations, then stop before
 #                           anything is sent to Azure DevOps
-#   NVD_API_KEY             required while Dependency-Check is active
-#   AGENT_DEPENDENCY_CHECK  true | false | auto (default: look at
-#                           global.scanners of the central configuration)
-#   AGENT_CONFIG            central configuration file for "auto"
+#   AZP_AGENT_TEMPLATE      read-only directory with the unpacked agent
+#                           (default /opt/azp-agent)
+#   AZP_AGENT_DIR           where the agent runs and keeps its registration and
+#                           logs (default /run/azp-agent, a tmpfs in
+#                           docker-compose.yml). It is rebuilt from the template
+#                           at every start, so a job cannot leave a changed
+#                           agent program behind for a later job.
+#
+# NVD_API_KEY must NOT be set here: it would be readable for every job. Main
+# jobs hand it over in the secrets file of their scan step (docs/pipelines.md).
 #   AGENT_CLEAN_DIRS        colon-separated directories that are emptied at
 #                           every start and after the run, besides the work
 #                           directory (default: reports and staged checkouts)
 # =============================================================================
 set -euo pipefail
 
-AGENT_DIR="${AZP_AGENT_DIR:-/opt/azp-agent}"
+AGENT_TEMPLATE="${AZP_AGENT_TEMPLATE:-/opt/azp-agent}"
+AGENT_DIR="${AZP_AGENT_DIR:-/run/azp-agent}"
 WORK_DIR="${AZP_WORK:-/work}"
 CACHE_DIR="${AGENT_CACHE_DIR:-/cache}"
 CACHE_SUBDIRS=(trivy dependency-check nuget npm xdg dotnet)
@@ -56,41 +63,14 @@ is_true() {
     esac
 }
 
-dependency_check_active() {
-    case "${AGENT_DEPENDENCY_CHECK:-auto}" in
-        true | TRUE | yes | 1) return 0 ;;
-        false | FALSE | no | 0) return 1 ;;
-        auto) ;;
-        *) fail "AGENT_DEPENDENCY_CHECK must be true, false or auto" ;;
-    esac
-    # Exit status of the helper: 0 = not listed, 3 = listed, anything else = error.
-    local status=0
-    python - "${AGENT_CONFIG:-}" <<'PY' || status=$?
-import sys
-from pathlib import Path
-
-from scripts.config_manager import ConfigManager
-
-config = ConfigManager(Path(sys.argv[1]) if sys.argv[1] else None)
-sys.exit(3 if "dependency_check" in config.global_config.scanners else 0)
-PY
-    case "$status" in
-        0) return 1 ;;
-        3) return 0 ;;
-        *) fail "cannot read the scanner list of the configuration (set AGENT_DEPENDENCY_CHECK)" ;;
-    esac
-}
-
 check_configuration() {
     require_env AZP_URL AZP_POOL AZP_TOKEN
     case "$AZP_URL" in
         https://*) ;;
         *) fail "AZP_URL must start with https://" ;;
     esac
-    if dependency_check_active; then
-        [ -n "${NVD_API_KEY:-}" ] ||
-            fail "Dependency-Check is active but NVD_API_KEY is not set"
-    fi
+    [ -z "${NVD_API_KEY:-}" ] ||
+        fail "NVD_API_KEY must not be set in the agent environment (every job could read it); hand it over in the secrets file of a main job"
 }
 
 empty_directories() {
@@ -102,6 +82,22 @@ empty_directories() {
     done
 }
 
+# The agent runs from a copy of the read-only template. Everything a job
+# changes in the copy (or left in it from an earlier start) is discarded here.
+rebuild_agent_directory() {
+    [ -x "$AGENT_TEMPLATE/run.sh" ] ||
+        fail "no agent in the template directory $AGENT_TEMPLATE"
+    [ "$AGENT_DIR" != "$AGENT_TEMPLATE" ] ||
+        fail "AZP_AGENT_DIR must not be the template directory"
+    mkdir -p "$AGENT_DIR" 2>/dev/null &&
+        [ -w "$AGENT_DIR" ] ||
+        fail "agent directory $AGENT_DIR is not writable for uid $(id -u)"
+    chmod -R u+rwX "$AGENT_DIR" 2>/dev/null || true
+    find "$AGENT_DIR" -mindepth 1 -delete
+    cp -a --no-preserve=ownership "$AGENT_TEMPLATE/." "$AGENT_DIR/" ||
+        fail "cannot copy the agent from $AGENT_TEMPLATE"
+}
+
 prepare_directories() {
     local name
     for name in "${CACHE_SUBDIRS[@]}"; do
@@ -109,6 +105,7 @@ prepare_directories() {
             [ -w "${CACHE_DIR}/${name}" ] ||
             fail "cache directory ${CACHE_DIR}/${name} is not writable for uid $(id -u) (chown the host directory)"
     done
+    rebuild_agent_directory
     mkdir -p "$WORK_DIR"
     # Every start begins with an empty workspace: no checkout or report of an
     # earlier job (the container layer survives a restart).

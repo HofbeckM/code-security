@@ -50,6 +50,7 @@ from scripts import (
     accepted_keys,
     baseline_gate,
     build_profile,
+    ci_branch,
     ci_workspace,
     dependency_coverage,
     git_providers,
@@ -890,6 +891,13 @@ def _add_ci_arguments(parser: argparse.ArgumentParser) -> None:
         help="Checkout to scan with --ci/--ci-pr (no clone)",
     )
     parser.add_argument(
+        "--branch",
+        default=None,
+        help="Branch the run stands on (--ci only; default: BUILD_SOURCEBRANCH or "
+        "GITHUB_REF, else the checkout). --ci refuses to run unless this is the "
+        "branch of the project's configuration",
+    )
+    parser.add_argument(
         "--quality-gate",
         default=None,
         help="Name of the quality gate of the central configuration (CI modes)",
@@ -968,6 +976,7 @@ def _ci_only_options(args: argparse.Namespace) -> list[str]:
     """Names of the options that only make sense in a CI mode and were given."""
     names = [
         "source",
+        "branch",
         "secrets_file",
         "accepted_keys_file",
         "image_scans",
@@ -1087,9 +1096,10 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
             project_file.project,
             name,
         )
-    repo = find_repo_config(config, name) or RepositoryConfig(
-        key=name.lower(), name=name
-    )
+    configured = find_repo_config(config, name)
+    repo = configured or RepositoryConfig(key=name.lower(), name=name)
+    if not ci_branch.verify_default_branch(args, repo, config, configured is not None):
+        return 1
     gate = _ci_gate(config, repo, args)
     if gate is None:
         return 1

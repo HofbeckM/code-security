@@ -35,7 +35,9 @@ env:
 
 jobs:
   scan-main:
-    if: github.event_name == 'push'
+    # Default branch only (change both places if it is not "main"); scan.py
+    # checks the branch again.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -107,6 +109,12 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
+    # Pull request runs share the SonarQube projects of the Testcenter: one at a
+    # time. GitHub keeps one running and one waiting run per group and cancels
+    # an older waiting run, which then has to be started again (docs/pipelines.md).
+    concurrency:
+      group: testcenter-pr-sonar-${{ github.repository }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read

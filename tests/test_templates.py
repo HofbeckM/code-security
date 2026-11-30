@@ -188,9 +188,9 @@ def test_azure_templates_never_ask_for_a_hosted_agent():
 def test_pull_request_and_main_jobs_use_different_pools():
     example = load(AZURE_EXAMPLE)
     defaults = {p["name"]: p["default"] for p in example["parameters"]}
-    assert set(defaults) == {"agentPoolMain", "agentPoolPr"}
+    assert set(defaults) == {"agentPoolMain", "agentPoolPr", "sonarLockEnvironment"}
     assert defaults["agentPoolMain"] != defaults["agentPoolPr"]
-    jobs = {job["job"]: job for job in example["jobs"]}
+    jobs = example_jobs()
     assert jobs["scan_main"]["pool"] == {"name": "${{ parameters.agentPoolMain }}"}
     assert jobs["scan_pull_request"]["pool"] == {
         "name": "${{ parameters.agentPoolPr }}"
@@ -206,8 +206,52 @@ def test_renovate_runs_in_the_main_pool_never_in_the_pull_request_pool():
     assert defaults["agentPoolMain"] != example["agentPoolPr"]
 
 
+def example_jobs() -> dict:
+    """The jobs of the Azure example by name (``job:`` or ``deployment:``)."""
+    return {
+        job.get("job") or job["deployment"]: job for job in load(AZURE_EXAMPLE)["jobs"]
+    }
+
+
+def test_azure_main_job_runs_only_on_the_default_branch_even_when_started_by_hand():
+    condition = example_jobs()["scan_main"]["condition"]
+
+    assert "ne(variables['Build.Reason'], 'PullRequest')" in condition
+    assert "eq(variables['Build.SourceBranch'], 'refs/heads/main')" in condition
+    assert condition.startswith("and(")
+
+
+def test_azure_pull_request_sonar_step_is_serialized_per_project():
+    example = load(AZURE_EXAMPLE)
+    job = example_jobs()["scan_pull_request"]
+    names = {p["name"] for p in example["parameters"]}
+
+    assert example["lockBehavior"] == "sequential"
+    assert "sonarLockEnvironment" in names
+    assert job["environment"] == "${{ parameters.sonarLockEnvironment }}"
+    steps = job["strategy"]["runOnce"]["deploy"]["steps"]
+    assert steps[0]["template"].startswith("templates/azure/testcenter-steps.yml")
+    # the secret group stays with the main job only
+    assert "variables" not in job and "group" not in json.dumps(job)
+
+
+def test_github_pull_request_sonar_step_is_serialized_per_project():
+    job = load(GITHUB)["jobs"]["scan-pull-request"]
+
+    assert job["concurrency"]["group"].startswith("testcenter-pr-")
+    assert "github.repository" in job["concurrency"]["group"]
+    assert job["concurrency"]["cancel-in-progress"] is False
+
+
+def test_github_main_job_runs_only_on_the_default_branch():
+    condition = load(GITHUB)["jobs"]["scan-main"]["if"]
+
+    assert "github.event_name == 'push'" in condition
+    assert "github.ref == 'refs/heads/main'" in condition
+
+
 def test_azure_example_gives_only_the_main_job_the_secret_group():
-    jobs = {job["job"]: job for job in load(AZURE_EXAMPLE)["jobs"]}
+    jobs = example_jobs()
     assert jobs["scan_main"]["variables"] == [{"group": "testcenter-main"}]
     pull_request = jobs["scan_pull_request"]
     assert "variables" not in pull_request

@@ -572,15 +572,25 @@ def _scan_and_collect(
     return scans
 
 
+_DATABASE_SCANNERS = ("trivy", "osv", "dependency_check")
+
+
 def _explain_frozen_failures(scans: dict[str, bool | None]) -> None:
     """Names the usual cause of a failed scan when databases are frozen."""
     failed = [name for name, ok in scans.items() if ok is False]
-    if failed:
+    needing_database = [name for name in failed if name in _DATABASE_SCANNERS]
+    if needing_database:
         logger.error(
             "Failed with frozen databases (%s): pull request runs never download "
-            "or update a database, so a missing local database ends the scan. "
-            "Prime the database cache with a main run (--ci) first.",
-            ", ".join(failed),
+            "or update a database, so a missing local database ends the scan "
+            "unless the log above names another cause. Prime the database cache "
+            "with a main run (--ci) first.",
+            ", ".join(needing_database),
+        )
+    others = [name for name in failed if name not in _DATABASE_SCANNERS]
+    if others:
+        logger.error(
+            "Failed (%s): the cause is named in the log above.", ", ".join(others)
         )
 
 
@@ -856,8 +866,9 @@ Examples:
         "-s",
         type=str,
         nargs="+",
+        action="extend",
         choices=list(SCANNERS),
-        help="Run only specific scanners",
+        help="Run only specific scanners (may be given more than once)",
     )
     parser.add_argument(
         "--skip-clone",

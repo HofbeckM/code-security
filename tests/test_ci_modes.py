@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import requests
 
-from scripts import scan
+from scripts import ci_workspace, scan
 from scripts.config_manager import (
     ConfigManager,
     DefectDojoSettings,
@@ -166,6 +166,28 @@ def gate_of(results: dict) -> dict:
     return dict(results.get("quality_gate") or {})
 
 
+def watch_checkout(monkeypatch) -> dict:
+    """Records what the scanners see under repos/<name> while they run."""
+    seen: dict = {}
+    inner = scan.SCANNER_MAP["gitleaks"]
+
+    def run(repo, report_dir):
+        staged = scan.REPOS_DIR / repo.name
+        seen.update(
+            is_link=staged.is_symlink(),
+            target=staged.resolve(),
+            files={
+                path.relative_to(staged).as_posix()
+                for path in staged.rglob("*")
+                if path.is_file()
+            },
+        )
+        return inner(repo, report_dir)
+
+    monkeypatch.setitem(scan.SCANNER_MAP, "gitleaks", run)
+    return seen
+
+
 def checkout(tmp_path) -> Path:
     path = tmp_path / "checkout"
     path.mkdir(exist_ok=True)
@@ -231,12 +253,13 @@ def test_ci_main_scans_the_checkout_syncs_and_writes_sarif(env, monkeypatch):
     monkeypatch.setenv("SCAN_EXECUTOR", "native")
     use_tracker(monkeypatch, env.calls)
     source = checkout(env.tmp)
+    seen = watch_checkout(monkeypatch)
 
     results = scan.scan_ci(env.repo, env.config, scan.CI_MAIN, source, RELAXED)
 
     # the scanners saw the checkout under repos/<name> (a link, no clone)
     assert env.calls[0] == ("scan", "trivy", True)
-    assert (scan.REPOS_DIR / "demo").resolve() == source.resolve()
+    assert seen["is_link"] and seen["target"] == source.resolve()
     assert any(c[0] == "sync" for c in env.calls)
     sarif = json.loads(Path(results["sarif"]).read_text(encoding="utf-8"))
     assert sarif["version"] == "2.1.0"
@@ -437,12 +460,12 @@ def test_existing_directory_is_not_replaced_by_the_source_link(env):
 
 def test_fixture_repo_serves_as_source(env, monkeypatch, fixture_repo):
     forbid_tracker_writes(monkeypatch)
+    seen = watch_checkout(monkeypatch)
 
     scan.scan_ci(env.repo, env.config, scan.CI_PR, fixture_repo.path, RELAXED)
 
-    linked = scan.REPOS_DIR / "demo"
-    assert (linked / ".git").exists()
-    assert (linked / "app").is_dir()
+    assert any(name.startswith(".git/") for name in seen["files"])
+    assert any(name.startswith("app/") for name in seen["files"])
 
 
 # ==========================================================================
@@ -824,15 +847,15 @@ def test_pull_request_scans_a_copy_without_scanner_configuration(
 ):
     forbid_tracker_writes(monkeypatch)
     source = checkout_with_configs(env.tmp)
+    seen = watch_checkout(monkeypatch)
 
     with caplog.at_level(logging.WARNING):
         scan.scan_ci(env.repo, env.config, scan.CI_PR, source, RELAXED)
 
-    staged = scan.REPOS_DIR / "demo"
-    assert not staged.is_symlink()
-    assert (staged / "app.py").is_file() and (staged / "svc" / "main.py").is_file()
+    assert not seen["is_link"]
+    assert {"app.py", "svc/main.py"} <= seen["files"]
     for ignored in (".gitleaksignore", ".trivyignore", "svc/osv-scanner.toml"):
-        assert not (staged / ignored).exists()
+        assert ignored not in seen["files"]
         assert ignored in caplog.text
     assert (source / ".gitleaksignore").exists()  # the checkout is untouched
 
@@ -841,10 +864,11 @@ def test_main_run_keeps_the_scanner_configuration(env, monkeypatch):
     use_tracker(monkeypatch, env.calls)
     monkeypatch.setenv("SCAN_EXECUTOR", "native")
     source = checkout_with_configs(env.tmp)
+    seen = watch_checkout(monkeypatch)
 
     scan.scan_ci(env.repo, env.config, scan.CI_MAIN, source, RELAXED)
 
-    assert (scan.REPOS_DIR / "demo" / ".gitleaksignore").exists()
+    assert ".gitleaksignore" in seen["files"]
 
 
 # --- S7: --source with the Docker executor --------------------------------
@@ -854,15 +878,13 @@ def test_docker_executor_gets_a_copy_of_the_checkout(env, monkeypatch):
     use_tracker(monkeypatch, env.calls)
     monkeypatch.delenv("SCAN_EXECUTOR", raising=False)
     source = checkout_with_configs(env.tmp)
+    seen = watch_checkout(monkeypatch)
 
     scan.scan_ci(env.repo, env.config, scan.CI_MAIN, source, RELAXED)
 
-    staged = scan.REPOS_DIR / "demo"
-    assert (
-        staged.is_dir() and not staged.is_symlink()
-    )  # a link is invisible in containers
-    assert (staged / "app.py").is_file()
-    assert (staged / ".gitleaksignore").exists()  # main keeps the configuration
+    assert not seen["is_link"]  # a link is invisible in containers
+    assert "app.py" in seen["files"]
+    assert ".gitleaksignore" in seen["files"]  # main keeps the configuration
 
 
 def test_a_copy_of_an_earlier_run_is_replaced_but_other_directories_are_not(
@@ -870,12 +892,13 @@ def test_a_copy_of_an_earlier_run_is_replaced_but_other_directories_are_not(
 ):
     forbid_tracker_writes(monkeypatch)
     source = checkout_with_configs(env.tmp)
-    scan.scan_ci(env.repo, env.config, scan.CI_PR, source, RELAXED)
+    ci_workspace.stage_source(scan.REPOS_DIR, "demo", source, copy=True, sanitize=True)
     (source / "second.py").write_text("print('z')\n", encoding="utf-8")
+    seen = watch_checkout(monkeypatch)
 
     scan.scan_ci(env.repo, env.config, scan.CI_PR, source, RELAXED)
 
-    assert (scan.REPOS_DIR / "demo" / "second.py").is_file()
+    assert "second.py" in seen["files"]
 
 
 # --- S8: unknown gate -----------------------------------------------------
@@ -911,3 +934,50 @@ def test_missing_native_program_is_not_complete_at_sync_level(
     assert sync_calls(env.calls) == [("sync", 4, ["trivy"])]
     assert results["scans"]["gitleaks"] is False
     assert scan._ci_exit_code(results) == 1
+
+
+# --- the workspace of a run is removed afterwards -----------------
+
+
+@pytest.mark.parametrize("mode", [scan.CI_PR, scan.CI_MAIN])
+@pytest.mark.parametrize("executor", ["docker", "native"])
+def test_the_staged_checkout_is_removed_but_the_reports_stay(
+    env, monkeypatch, mode, executor
+):
+    use_tracker(monkeypatch, env.calls)
+    monkeypatch.setenv("SCAN_EXECUTOR", executor)
+    source = checkout_with_configs(env.tmp)
+    seen = watch_checkout(monkeypatch)
+
+    results = scan.scan_ci(env.repo, env.config, mode, source, RELAXED)
+
+    assert seen["files"]  # the scanners had it while they ran
+    assert not (scan.REPOS_DIR / "demo").exists()
+    assert not list(scan.REPOS_DIR.glob(f"{ci_workspace.STAGED_MARKER_PREFIX}*"))
+    assert Path(results["sarif"]).is_file()
+    assert list((scan.REPORTS_DIR / "demo" / "trivy").glob("trivy-*.json"))
+    assert source.joinpath("app.py").is_file()  # the checkout itself stays
+
+
+def test_the_staged_checkout_is_removed_when_a_scanner_crashes(env, monkeypatch):
+    forbid_tracker_writes(monkeypatch)
+    source = checkout_with_configs(env.tmp)
+
+    def crash(_repo, _report_dir):
+        raise RuntimeError("scanner exploded")
+
+    monkeypatch.setitem(scan.SCANNER_MAP, "gitleaks", crash)
+
+    with pytest.raises(RuntimeError):
+        scan.scan_ci(env.repo, env.config, scan.CI_PR, source, RELAXED)
+
+    assert not (scan.REPOS_DIR / "demo").exists()
+    assert source.joinpath("app.py").is_file()
+
+
+def test_other_directories_are_not_removed_after_a_refused_run(env):
+    (scan.REPOS_DIR / "demo").mkdir(parents=True)
+
+    scan.scan_ci(env.repo, env.config, scan.CI_PR, checkout(env.tmp), RELAXED)
+
+    assert (scan.REPOS_DIR / "demo").is_dir()

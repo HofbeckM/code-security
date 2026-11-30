@@ -15,9 +15,67 @@
   "enabledManagers": [
     "custom.regex",
     "docker-compose",
-    "dockerfile"
+    "dockerfile",
+    "github-actions"
   ],
+  "github-actions": {
+    "managerFilePatterns": [
+      "/^templates/github/[^/]*\\.yml$/"
+    ]
+  },
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": [
+        "image pin in tests/e2e/scanner_containers.py"
+      ],
+      "managerFilePatterns": [
+        "/^tests/e2e/scanner_containers\\.py$/"
+      ],
+      "matchStrings": [
+        "\"(?<depName>[\\w./-]+):(?<currentValue>[\\w.-]+)\"\\s*\"@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "image pin in tests/e2e/test_templates_lint.py"
+      ],
+      "managerFilePatterns": [
+        "/^tests/e2e/test_templates_lint\\.py$/"
+      ],
+      "matchStrings": [
+        "\"(?<depName>[\\w./-]+)\"\\s*\"@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "image pin in scripts/executors/docker.py"
+      ],
+      "managerFilePatterns": [
+        "/^scripts/executors/docker\\.py$/"
+      ],
+      "matchStrings": [
+        "\"(?<depName>[\\w./-]+):(?<currentValue>[\\w.-]+)\"\\s*\"@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "image pin in tests/dotnet_smoke.sh"
+      ],
+      "managerFilePatterns": [
+        "/^tests/dotnet_smoke\\.sh$/"
+      ],
+      "matchStrings": [
+        ":-(?<depName>[\\w./-]+):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})\\}"
+      ],
+      "datasourceTemplate": "docker"
+    },
     {
       "customType": "regex",
       "description": [
@@ -187,7 +245,7 @@
         "checksum-update-required"
       ],
       "prBodyNotes": [
-        "The checksum next to this version is NOT updated. Replace it with the vendor's value before merging; the image build fails on a mismatch."
+        "The checksum next to this version is NOT updated. Replace it with the vendor's value, then run `python -m scripts.dependency_updates --update-lock`; the lint job fails until then and the image build fails on a mismatch."
       ]
     },
     {
@@ -218,6 +276,19 @@
       "matchFileNames": [
         "deployment/*/Dockerfile",
         "scanners/*/Dockerfile"
+      ],
+      "enabled": false
+    },
+    {
+      "description": [
+        "github-actions is updated by Dependabot"
+      ],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchFileNames": [
+        ".github/workflows/**",
+        ".github/actions/**"
       ],
       "enabled": false
     }

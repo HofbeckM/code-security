@@ -8,9 +8,13 @@
 #     below does not reference the group, so it gets none of these values.
 #  3. Pull requests: with Azure Repos add this pipeline as a build validation of
 #     the main branch and set it to "Optional" (an agent on a laptop is not always
-#     online). With a GitHub repository switch off "Build pull requests from
-#     forks" (or at least "Make secrets available to builds of forks").
-#  4. Run the main job once before the first pull request: it creates the
+#     online). With a GitHub repository switch OFF "Build pull requests from
+#     forks": fork code must never run on a self-hosted agent.
+#  4. Two pools, two agents: pull request jobs run foreign code, so they use
+#     their own pool (agentPoolPr) and agent; the main job (which holds the
+#     secrets) uses another pool (agentPoolMain) that no pull request job can
+#     reach. Never put both in one pool.
+#  5. Run the main job once before the first pull request: it creates the
 #     accepted-keys artifact the pull request job reads.
 trigger:
   branches:
@@ -20,10 +24,14 @@ pr:
     include: [main]
 
 parameters:
-  # Self-hosted pool with the Testcenter agent; no Microsoft-hosted pool
-  - name: agentPool
+  # Self-hosted pools with the Testcenter agent; no Microsoft-hosted pool.
+  # They must differ: see step 4 above.
+  - name: agentPoolMain
     type: string
-    default: self-hosted-scanners
+    default: self-hosted-scanners-main
+  - name: agentPoolPr
+    type: string
+    default: self-hosted-scanners-pr
 
 resources:
   repositories:
@@ -37,7 +45,7 @@ jobs:
     displayName: Testcenter (main)
     condition: ne(variables['Build.Reason'], 'PullRequest')
     pool:
-      name: ${{ parameters.agentPool }}
+      name: ${{ parameters.agentPoolMain }}
     variables:
       - group: testcenter-main
     steps:
@@ -52,7 +60,7 @@ jobs:
     displayName: Testcenter (pull request)
     condition: eq(variables['Build.Reason'], 'PullRequest')
     pool:
-      name: ${{ parameters.agentPool }}
+      name: ${{ parameters.agentPoolPr }}
     steps:
       - template: templates/azure/testcenter-steps.yml@testcenter
         parameters:

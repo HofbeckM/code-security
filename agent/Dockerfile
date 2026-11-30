@@ -153,9 +153,15 @@ RUN userdel --remove ubuntu \
     && chmod 0777 /home/agent /cache /work /opt/testcenter/reports /opt/testcenter/repos
 
 COPY --from=tools /opt/ /opt/
-# The agent writes its registration into its own directory; nothing else in
-# it needs to be writable (updates are disabled).
-RUN chmod 0777 /opt/azp-agent \
+# /opt/azp-agent is only a template (root-owned, not writable for the job
+# user): agent/start.sh copies it to /run/azp-agent at every start, and the
+# agent registers and runs from that copy (a tmpfs in docker-compose.yml).
+# A job that replaces agent programs therefore changes nothing that survives.
+RUN chown -R root:root /opt/azp-agent \
+    && chmod -R go-w /opt/azp-agent \
+    && mkdir /run/azp-agent \
+    && chown 1000:1000 /run/azp-agent \
+    && chmod 0700 /run/azp-agent \
     && ln -s /opt/dependency-check/bin/dependency-check.sh /opt/bin/dependency-check \
     && ln -s /opt/sonar-scanner/bin/sonar-scanner /opt/bin/sonar-scanner \
     && printf '#!/bin/sh\nexec dotnet /opt/dotnet-sonarscanner/SonarScanner.MSBuild.dll "$@"\n' \
@@ -197,7 +203,8 @@ ENV JAVA_HOME=/opt/jdk \
     PYTHONDONTWRITEBYTECODE=1 \
     SCAN_EXECUTOR=native \
     TRIVY_IMAGE_SCAN=false \
-    AZP_AGENT_DIR=/opt/azp-agent \
+    AZP_AGENT_TEMPLATE=/opt/azp-agent \
+    AZP_AGENT_DIR=/run/azp-agent \
     AZP_WORK=/work \
     HOME=/home/agent
 

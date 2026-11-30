@@ -26,7 +26,7 @@
 #   mcp               MCP server for AI clients
 #   reports           nginx serving the raw reports
 #   registry          local container registry
-#   ci-agent          self-hosted Azure Pipelines agent (docs/ci-agent.md)
+#   ci-agent          self-hosted Azure Pipelines agents, PR and main pool (docs/ci-agent.md)
 # Lite setup:  COMPOSE_PROFILES=faraday,mcp     (or just "mcp" with GitHub Issues)
 # Full setup:  COMPOSE_PROFILES=faraday,sonarqube,dependency-check,zap,mcp,reports
 #
@@ -553,9 +553,17 @@ services:
   # (agent/Dockerfile, docs/ci-agent.md). Profile "ci-agent".
   # ============================================================================
   # No Docker socket, not privileged, not root. The scanners run as programs in
-  # the container (SCAN_EXECUTOR=native). The workspace is part of the container
-  # and emptied at every start (and after the run); only the caches (Trivy and OSV databases, NVD data, NuGet,
-  # npm) live in a host directory that must belong to AGENT_UID:AGENT_GID.
+  # the container (SCAN_EXECUTOR=native). The root file system is read-only: the
+  # agent program (a copy of the read-only template /opt/azp-agent), its
+  # registration, the home directory, the workspace and the reports live on
+  # tmpfs and are gone with every container start, so a job cannot leave
+  # anything behind for the next one (even with restart: unless-stopped). Only
+  # the caches (Trivy and OSV databases, NVD data, NuGet, npm) live in a host
+  # directory that must belong to AGENT_UID:AGENT_GID.
+  # Two agents, two pools: "ci-agent" serves the pull request pool (AZP_POOL),
+  # "ci-agent-main" the main pool (AZP_POOL_MAIN). Pull request jobs run foreign
+  # code and must never share an agent or a cache with main/Renovate jobs
+  # (docs/pipelines.md).
 
   ci-agent:
     build:
@@ -576,9 +584,17 @@ services:
       - no-new-privileges:true
     # Time to deregister from the pool before the container is killed.
     stop_grace_period: 60s
-    # Temporary files of a job are gone with every container start.
+    read_only: true
+    # Everything the agent and its jobs write; gone with every container start.
+    # "exec": builds run programs from the workspace.
     tmpfs:
       - /tmp:exec,mode=1777
+      - /var/tmp:exec,mode=1777
+      - /run/azp-agent:exec,uid=${AGENT_UID:-1000},gid=${AGENT_GID:-1000},mode=0700
+      - /home/agent:exec,uid=${AGENT_UID:-1000},gid=${AGENT_GID:-1000},mode=0700
+      - /work:exec,uid=${AGENT_UID:-1000},gid=${AGENT_GID:-1000},mode=0700,size=${AGENT_WORK_SIZE:-4g}
+      - /opt/testcenter/reports:uid=${AGENT_UID:-1000},gid=${AGENT_GID:-1000},mode=0700
+      - /opt/testcenter/repos:exec,uid=${AGENT_UID:-1000},gid=${AGENT_GID:-1000},mode=0700
     environment:
       # Only from the environment of the compose call, never written into a file
       # of this repository. AZP_TOKEN: personal access token, scope Agent Pools.
@@ -589,9 +605,8 @@ services:
       # One job per container start; the restart policy (docker-compose.local.yml
       # and .prod.yml) starts the next job with an empty workspace.
       AZP_ONCE: ${AZP_ONCE:-true}
-      # Required while Dependency-Check is active (see AGENT_DEPENDENCY_CHECK).
-      NVD_API_KEY: ${NVD_API_KEY:-}
-      AGENT_DEPENDENCY_CHECK: ${AGENT_DEPENDENCY_CHECK:-auto}
+      # Deliberately no NVD_API_KEY: every job can read the environment of the
+      # container. Main jobs hand it over in the secrets file of their scan step.
     volumes:
       - ${AGENT_CACHE_HOST_DIR:-./agent-cache}:/cache
       # Central configuration (gates, trackers, scanner list), read-only.
@@ -601,6 +616,20 @@ services:
     # traffic (Azure DevOps, scanner databases, package sources) is all it needs.
     networks:
       - ci-agent-net
+
+  # The agent of the main pool (main branch and Renovate jobs; they may hold
+  # the tracker write key and the Renovate token). Same image and hardening,
+  # but its own pool and its own cache directory, so that nothing a pull
+  # request job writes is ever read by a main job.
+  ci-agent-main:
+    extends: ci-agent
+    container_name: ci_agent_main
+    profiles:
+      - ci-agent
+    environment:
+      AZP_POOL: ${AZP_POOL_MAIN:-}
+    volumes:
+      - ${AGENT_CACHE_HOST_DIR_MAIN:-./agent-cache-main}:/cache
 
   # ============================================================================
   # Local Container Registry

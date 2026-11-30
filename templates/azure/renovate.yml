@@ -6,8 +6,10 @@
 # config/dependency-updates.yaml says tool: renovate or tool: both.
 #
 # Prerequisites
-#   - A self-hosted agent pool (set `pool` below) with Node.js 20+ and access to
-#     the npm registry and to the registries Renovate looks up.
+#   - The self-hosted pool of the MAIN agent (parameter `agentPoolMain`, the same
+#     pool as the main job of the scan pipeline, never the pull request pool),
+#     with Node.js 20+ and access to the npm registry and to the registries
+#     Renovate looks up.
 #   - A variable group `renovate-secrets` with the secret variables
 #       RENOVATE_TOKEN    personal access token of a service account: Code
 #                         (read and write) and Pull Request Threads (read and
@@ -35,11 +37,16 @@ schedules:
     always: true
 
 parameters:
+  # Holds RENOVATE_TOKEN: must not be the pool of pull request jobs
+  - name: agentPoolMain
+    type: string
+    default: self-hosted-scanners-main
   - name: renovateVersion
     type: string
     default: "45.6.1"
 
-pool: self-hosted-scanners
+pool:
+  name: ${{ parameters.agentPoolMain }}
 
 variables:
   - group: renovate-secrets

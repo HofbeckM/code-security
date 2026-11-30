@@ -2,7 +2,9 @@
 
 # pylint: disable=redefined-outer-name
 
+import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -36,27 +38,17 @@ if [ -n "${STUB_RUN_SLEEP:-}" ]; then
 fi
 """
 
-CONFIG_WITH_DC = """\
-global:
-  scanners: [trivy, dependency_check]
-repositories: {}
-"""
-CONFIG_WITHOUT_DC = """\
-global:
-  scanners: [trivy, osv]
-repositories: {}
-"""
-
 
 class Agent:
     """A stub agent directory and the environment start.sh runs in."""
 
     def __init__(self, tmp: Path):
         self.tmp = tmp
-        self.agent_dir = tmp / "agent"
-        self.agent_dir.mkdir()
+        self.template = tmp / "agent-template"  # read-only in the image
+        self.template.mkdir()
+        self.agent_dir = tmp / "agent-run"  # a tmpfs in the container
         for name, body in (("config.sh", STUB_CONFIG), ("run.sh", STUB_RUN)):
-            script = self.agent_dir / name
+            script = self.template / name
             script.write_text(body, encoding="utf-8")
             script.chmod(0o755)
         bin_dir = tmp / "bin"
@@ -83,6 +75,7 @@ class Agent:
         self.env = {
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "PYTHONPATH": str(ROOT),
+            "AZP_AGENT_TEMPLATE": str(self.template),
             "AZP_AGENT_DIR": str(self.agent_dir),
             "AZP_WORK": str(self.work),
             "AGENT_CACHE_DIR": str(self.cache),
@@ -93,7 +86,6 @@ class Agent:
             "AZP_URL": "https://dev.example.invalid/acme",
             "AZP_POOL": "self-hosted-scanners",
             "AZP_TOKEN": TOKEN,
-            "AGENT_DEPENDENCY_CHECK": "false",
         }
 
     def start(self, **env: str) -> subprocess.Popen:
@@ -146,41 +138,52 @@ def test_a_plain_http_url_is_refused(agent):
     assert agent.calls() == []
 
 
-def test_active_dependency_check_needs_the_nvd_key(agent):
-    result = agent.run(AGENT_DEPENDENCY_CHECK="true")
+def test_an_nvd_key_in_the_agent_environment_is_refused(agent):
+    result = agent.run(NVD_API_KEY="synthetic-key")
 
     assert result.returncode != 0
-    assert "NVD_API_KEY" in result.stdout
+    assert "NVD_API_KEY must not be set" in result.stdout
+    assert "synthetic-key" not in result.stdout
     assert agent.calls() == []
 
 
-def test_active_dependency_check_with_a_key_starts(agent):
-    result = agent.run(AGENT_DEPENDENCY_CHECK="true", NVD_API_KEY="synthetic-key")
-
-    assert result.returncode == 0
-    assert agent.calls()
-
-
-def test_without_dependency_check_no_key_is_needed(agent):
+def test_the_agent_starts_without_an_nvd_key(agent):
     assert agent.run().returncode == 0
 
 
-@pytest.mark.parametrize(
-    ("content", "expected_ok"), [(CONFIG_WITH_DC, False), (CONFIG_WITHOUT_DC, True)]
-)
-def test_auto_detection_reads_the_scanner_list(agent, content, expected_ok):
-    config = agent.tmp / "repositories.yaml"
-    config.write_text(content, encoding="utf-8")
+def test_the_agent_runs_from_a_fresh_copy_of_the_template_at_every_start(agent):
+    agent.run(AZP_DRY_RUN="true")
+    # what a malicious job would leave behind in the copy
+    (agent.agent_dir / "run.sh").write_text("#!/bin/sh\necho planted\n")
+    (agent.agent_dir / "planted").write_text("x", encoding="utf-8")
+    (agent.agent_dir / ".credentials").write_text("stolen", encoding="utf-8")
 
-    result = agent.run(AGENT_DEPENDENCY_CHECK="auto", AGENT_CONFIG=str(config))
+    result = agent.run(AZP_DRY_RUN="true")
 
-    assert (result.returncode == 0) is expected_ok
-    assert expected_ok or "NVD_API_KEY" in result.stdout
+    assert result.returncode == 0
+    assert not (agent.agent_dir / "planted").exists()
+    assert not (agent.agent_dir / ".credentials").exists()
+    assert (agent.agent_dir / "run.sh").read_text() == STUB_RUN
+    assert (agent.template / "run.sh").read_text() == STUB_RUN
 
 
-def test_the_default_configuration_has_no_dependency_check(agent):
-    # config/repositories.yaml of the project keeps dependency_check commented out
-    assert agent.run(AGENT_DEPENDENCY_CHECK="auto").returncode == 0
+def test_registration_and_run_leave_the_template_untouched(agent):
+    before = sorted(path.name for path in agent.template.iterdir())
+    (agent.template / "run.sh").chmod(0o555)
+
+    agent.run()
+
+    assert agent.calls()
+    assert sorted(path.name for path in agent.template.iterdir()) == before
+
+
+def test_the_template_must_exist_and_differ_from_the_agent_directory(agent):
+    missing = agent.run(AZP_AGENT_TEMPLATE=str(agent.tmp / "nowhere"))
+    same = agent.run(AZP_AGENT_DIR=str(agent.template))
+
+    assert missing.returncode != 0 and "no agent" in missing.stdout
+    assert same.returncode != 0 and "must not be the template" in same.stdout
+    assert agent.calls() == []
 
 
 def test_a_dry_run_registers_nothing_but_prepares_the_directories(agent):
@@ -297,6 +300,21 @@ def test_the_reports_and_checkouts_of_a_previous_job_are_removed(agent):
     assert not list(agent.reports.iterdir())
 
 
+def _services(*files: str) -> dict:
+    """Services of docker-compose.yml, `extends` resolved by `docker compose`."""
+    command = ["docker", "compose", "--profile", "*", "--env-file", ".env.example"]
+    for name in ("docker-compose.yml", *files):
+        command += ["-f", name]
+    result = subprocess.run(
+        [*command, "config", "--format", "json"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(result.stdout)["services"]
+
+
 def _agent_service() -> dict:
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     return compose["services"]["ci-agent"]
@@ -321,3 +339,43 @@ def test_the_agent_gets_time_to_deregister_and_a_temporary_directory_per_start()
     service = _agent_service()
     assert service["stop_grace_period"] == "60s"
     assert any(entry.startswith("/tmp:") for entry in service["tmpfs"])
+
+
+def test_the_agent_container_is_read_only_with_tmpfs_for_everything_it_writes():
+    service = _agent_service()
+    tmpfs = {entry.split(":")[0] for entry in service["tmpfs"]}
+    assert service["read_only"] is True
+    assert {"/tmp", "/run/azp-agent", "/home/agent", "/work"} <= tmpfs
+    assert {"/opt/testcenter/reports", "/opt/testcenter/repos"} <= tmpfs
+    environment = service["environment"]
+    assert environment.get("AZP_AGENT_DIR", "/run/azp-agent") == "/run/azp-agent"
+
+
+def test_the_agent_environment_has_no_nvd_key():
+    # every job can read the environment of the container
+    assert "NVD_API_KEY" not in _agent_service()["environment"]
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs docker compose")
+def test_the_main_agent_has_its_own_pool_cache_and_container_but_the_same_hardening():
+    services = _services()
+    pull_request, main = services["ci-agent"], services["ci-agent-main"]
+
+    assert pull_request["environment"]["AZP_POOL"] != main["environment"]["AZP_POOL"]
+    assert pull_request["container_name"] != main["container_name"]
+    caches = [
+        [v["source"] for v in s["volumes"] if v["target"] == "/cache"]
+        for s in (pull_request, main)
+    ]
+    assert caches[0] and caches[1] and caches[0] != caches[1]
+    for key in ("read_only", "user", "cap_drop", "security_opt", "tmpfs", "networks"):
+        assert main[key] == pull_request[key], key
+    assert "NVD_API_KEY" not in main["environment"]
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs docker compose")
+def test_both_agents_restart_in_every_overlay():
+    for overlay in ("docker-compose.local.yml", "docker-compose.prod.yml"):
+        services = _services(overlay)
+        for name in ("ci-agent", "ci-agent-main"):
+            assert services[name]["restart"] != "no", (overlay, name)

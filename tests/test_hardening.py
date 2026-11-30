@@ -13,6 +13,7 @@ import pytest
 from scripts import ci_workspace, process_utils
 from scripts.executors.docker import DockerExecutor
 from scripts.executors.native import NativeExecutor
+from tests.compose_support import compose_block
 
 ROOT = Path(__file__).parent.parent
 TOKEN = "synthetic-sonar-token"
@@ -113,31 +114,20 @@ def test_scanner_images_do_not_end_as_root(dockerfile):
     assert users[-1] not in ("root", "0", "0:0")
 
 
-def _service_block(name: str) -> str:
-    text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    match = re.search(
-        rf"^  {re.escape(name)}:\n(.*?)(?=^  \S|^\S)", text, re.MULTILINE | re.DOTALL
-    )
-    assert match, name
-    return match.group(1)
-
-
 @pytest.mark.parametrize("service", ["trivy", "osv-scanner", "gitleaks"])
 def test_scanner_services_run_as_scanner_user_with_read_only_repos(service):
-    block = _service_block(service)
+    block = compose_block(service)
     assert 'user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"' in block
     assert "./repos:/scan:ro" in block
 
 
 @pytest.mark.parametrize("service", ["dependency-check", "zap"])
 def test_dependency_check_and_zap_use_the_configurable_scanner_user(service):
-    assert 'user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"' in _service_block(
-        service
-    )
+    assert 'user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"' in compose_block(service)
 
 
 def test_zap_keeps_its_home_in_a_directory_that_any_uid_can_write():
-    assert '- "-dir"\n      - "/zap/home"' in _service_block("zap")
+    assert '- "-dir"\n      - "/zap/home"' in compose_block("zap")
     text = (ROOT / "scanners" / "zap" / "Dockerfile").read_text(encoding="utf-8")
     assert "chmod 0777 /zap/home" in text
     assert "ENV HOME=/zap/home" in text
@@ -157,7 +147,7 @@ def test_database_caches_are_writable_for_any_uid(scanner, path):
 
 
 def test_the_osv_cache_is_a_named_volume():
-    assert "osv_cache_scanner:/cache/osv-scanner" in _service_block("osv-scanner")
+    assert "osv_cache_scanner:/cache/osv-scanner" in compose_block("osv-scanner")
     assert "XDG_CACHE_HOME=/cache" in (
         ROOT / "scanners" / "osv" / "Dockerfile"
     ).read_text(encoding="utf-8")

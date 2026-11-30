@@ -9,10 +9,13 @@ pipeline run with the testcenter, using the scanners as **local programs**
 | Docker socket | not mounted, the image has no Docker client |
 | Privileges | `privileged: false`, all capabilities dropped, `no-new-privileges` |
 | User | not root: `user: AGENT_UID:AGENT_GID` (default 1000:1000) |
-| Workspace | part of the container, emptied at every start and after the run: `/work`, reports (`/opt/testcenter/reports`), staged checkouts (`/opt/testcenter/repos`); `/tmp` is a tmpfs |
+| File system | read-only root (`read_only: true`). Everything a job can write is a tmpfs that is gone with every container start, restart included: `/work`, reports (`/opt/testcenter/reports`), staged checkouts (`/opt/testcenter/repos`), the home directory, `/tmp`, and the agent's own directory `/run/azp-agent` |
+| Agent program | `/opt/azp-agent` is a root-owned template the job user cannot write; `start.sh` rebuilds `/run/azp-agent` from it at every start. Whatever a job changes in the copy (`run.sh`, binaries, the registration) does not survive the next start |
+| Two agents | `ci-agent` (pull request pool, `AZP_POOL`) and `ci-agent-main` (main and Renovate pool, `AZP_POOL_MAIN`), each with its own cache directory; see "Pull request and main agents" |
 | One job per start | `AZP_ONCE=true` by default; the restart policy starts the container again for the next job |
 | Network | own network `ci-agent-net`, not `devsecops-net`: no route to the registry, the reports server, the ZAP API or the databases of the other profiles |
-| Caches | host directory (`AGENT_CACHE_HOST_DIR`): Trivy and OSV databases, NVD data, NuGet, npm |
+| Caches | host directory per agent (`AGENT_CACHE_HOST_DIR`, `AGENT_CACHE_HOST_DIR_MAIN`): Trivy and OSV databases, NVD data, NuGet, npm. The only state that survives a restart |
+| NVD key | not in the container environment (every job can read it); `start.sh` refuses to start if `NVD_API_KEY` is set. Main jobs hand it over in the secrets file of their scan step |
 | Token | `AZP_TOKEN` only from the environment; no process a pipeline step can read has it in its environment (see below) |
 
 Image contents (all pinned by version and SHA256 or SHA512 in `agent/Dockerfile`, checked while building;
@@ -28,30 +31,35 @@ ci-agent`, or `tests/dotnet_smoke.sh` for a full check).
 
 ## Start
 
-1. Create the agent pool in Azure DevOps (for example `self-hosted-scanners`).
+1. Create two agent pools in Azure DevOps: one for pull request jobs (for example
+   `self-hosted-scanners-pr`) and one for main and Renovate jobs
+   (`self-hosted-scanners-main`).
 2. Create a personal access token with the scope **Agent Pools (read & manage)** and
    nothing else.
 3. Create the cache directory and give it to the agent user:
 
    ```bash
-   mkdir -p agent-cache && sudo chown 1000:1000 agent-cache   # AGENT_UID:AGENT_GID
+   mkdir -p agent-cache agent-cache-main \
+     && sudo chown 1000:1000 agent-cache agent-cache-main   # AGENT_UID:AGENT_GID
    ```
 
 4. Start (the values come from the environment, they are not stored in the repository):
 
    ```bash
    export AZP_URL=https://dev.azure.com/<organization>
-   export AZP_POOL=self-hosted-scanners
+   export AZP_POOL=self-hosted-scanners-pr
+   export AZP_POOL_MAIN=self-hosted-scanners-main
    export AZP_TOKEN=<token>
-   docker compose --profile ci-agent up -d --build ci-agent
+   docker compose --profile ci-agent up -d --build ci-agent ci-agent-main
    ```
+
+   Start only `ci-agent-main` if the project has no pull request jobs, and only
+   `ci-agent` if it has no main job; never one agent for both.
 
 `agent/start.sh` stops with a non-zero exit code, before anything is sent to Azure DevOps, if
 `AZP_URL`, `AZP_POOL` or `AZP_TOKEN` is missing, the URL is not `https://`, a cache directory is
-not writable, or Dependency-Check is active without `NVD_API_KEY`. Dependency-Check counts as
-active if `dependency_check` is listed in `global.scanners` of `config/repositories.yaml`
-(mounted into the container), or if `AGENT_DEPENDENCY_CHECK=true`. Set
-`AZP_DRY_RUN=true` to run all checks and preparations without registering:
+not writable, the agent template is missing, or `NVD_API_KEY` is set in the environment (see
+the table). Set `AZP_DRY_RUN=true` to run all checks and preparations without registering:
 
 ```bash
 docker compose --profile ci-agent run --rm -e AZP_DRY_RUN=true ci-agent
@@ -76,14 +84,26 @@ deregistration only, and starts the agent without it. For this the service must 
 `init: true` (the init process would keep the original environment); the supervisor reaps
 orphaned processes itself. The guarantee holds against pipeline steps, not against the
 host administrator (`docker inspect` shows the environment the container was created with).
-`NVD_API_KEY` stays in the container environment and is visible to jobs. The agent's own
-credentials (`/opt/azp-agent` is writable for the agent user) can be read by jobs as well,
-which is one more reason to run only trusted pipelines on this agent.
+The agent's own credentials (its registration in `/run/azp-agent`, a tmpfs) can be read by
+jobs of the same container, which is one more reason to run only trusted pipelines on a
+given agent.
+
+### Pull request and main agents
+
+A job can do anything its user can do while it runs, but must not change what a later job
+runs. Therefore the agent program is root-owned and read-only, and everything writable is a
+tmpfs that is empty again after every container start (`restart: unless-stopped` starts the
+same container, but a fresh tmpfs). The only state that survives is the cache directory, and
+that is why pull request jobs and main jobs have separate agents, pools and caches:
+`ci-agent` (pool `AZP_POOL`) for pull request jobs, which run foreign code, and
+`ci-agent-main` (pool `AZP_POOL_MAIN`) for the main branch and Renovate, which hold the
+DefectDojo key and the Renovate token. Do not register both in one pool. Pull requests from
+forks do not run on either of them.
 
 ## Pipeline step
 
 ```yaml
-pool: self-hosted-scanners
+pool: self-hosted-scanners-pr   # pull request jobs; main jobs use the main pool
 steps:
   - checkout: self
   - script: >
@@ -139,7 +159,11 @@ The agent has no tracker write credentials. A pull request run never writes to a
 ## Updating
 
 Change the `*_VERSION` and `*_SHA256` (`*_SHA512` for the .NET SDK) build arguments of `agent/Dockerfile` together (the
-vendor's release page lists the checksum); a wrong checksum fails the build. After a change
+vendor's release page lists the checksum); a wrong checksum fails the build. Then record the
+pair with `python -m scripts.dependency_updates --update-lock` (appends a line to
+`agent/versions.lock`; never edit an existing line). The lint job fails for a version that
+is not recorded with its checksum, so a Renovate pull request that only raises the version
+is red until a person adds the checksum. After a change
 of `uv.lock`, regenerate `agent/requirements.lock`:
 
 ```bash

@@ -3,8 +3,12 @@
 # the Testcenter repository) and replace the placeholders in <angle brackets>.
 #
 # COST: every run uses GitHub Actions minutes of the repository that contains the
-# copy (private repositories are billed beyond the free quota). Use a self-hosted
-# runner (`runs-on`) to avoid that.
+# copy (private repositories are billed beyond the free quota). A self-hosted
+# runner (`runs-on`) avoids that, but only for a PRIVATE repository where every
+# pull request author is trusted: never in a public repository, and set "Require
+# approval for all outside collaborators" (Settings > Actions). Pull requests
+# from forks are skipped by the condition below, which is part of this file and
+# can be changed by a pull request; the repository settings are the real barrier.
 #
 # main branch   scan, sync with DefectDojo, SARIF upload, accepted-keys artifact
 # pull request  scan against the merge base, SARIF upload; no DefectDojo key and

@@ -30,6 +30,7 @@ def fixture_repo(tmp_path) -> Path:
     (tmp_path / "agent").mkdir()
     shutil.copy(ROOT / du.CONFIG_PATH, tmp_path / du.CONFIG_PATH)
     shutil.copy(DOCKERFILE, tmp_path / "agent" / "Dockerfile")
+    shutil.copy(ROOT / du.LOCK_PATH, tmp_path / du.LOCK_PATH)
     return tmp_path
 
 
@@ -90,12 +91,17 @@ def test_both_generates_two_files(repo):
 def test_both_has_no_overlap(repo):
     renovate, dependabot = _generate(repo, "both")
     assert "pep621" not in renovate["enabledManagers"]
-    assert "github-actions" not in renovate["enabledManagers"]
-    # Renovate shares the dockerfile manager only for files Dependabot does not own.
-    ceded = [r for r in renovate["packageRules"] if r.get("enabled") is False]
-    assert len(ceded) == 1 and ceded[0]["matchManagers"] == ["dockerfile"]
+    # Renovate shares the dockerfile and github-actions managers only for files
+    # Dependabot does not own.
+    ceded = {
+        r["matchManagers"][0]: r["matchFileNames"]
+        for r in renovate["packageRules"]
+        if r.get("enabled") is False
+    }
+    assert set(ceded) == {"dockerfile", "github-actions"}
     docker_dirs = dict(_ecosystems(dependabot))["docker"]
-    assert ceded[0]["matchFileNames"] == [f"{d[1:]}/Dockerfile" for d in docker_dirs]
+    assert ceded["dockerfile"] == [f"{d[1:]}/Dockerfile" for d in docker_dirs]
+    assert ceded["github-actions"] == [".github/workflows/**", ".github/actions/**"]
     # Compose files and the agent are left to Renovate alone.
     assert "docker-compose" in renovate["enabledManagers"]
     assert not {"docker-compose"} & {e for e, _ in _ecosystems(dependabot)}
@@ -299,3 +305,168 @@ def test_control_file_has_no_secrets_or_platform_settings():
     text = (ROOT / du.CONFIG_PATH).read_text(encoding="utf-8").lower()
     for word in ("token", "endpoint", "platform:"):
         assert not re.search(rf"^[^#]*{word}", text, re.MULTILINE), word
+
+
+# --------------------------------------------------------------------------
+# Image and action pins embedded in code and templates
+# --------------------------------------------------------------------------
+
+DIGEST_PIN = re.compile(r"@sha256:[0-9a-f]{64}")
+# Files a built-in Renovate manager (or Dependabot) already reads.
+MANAGED_FILE = re.compile(
+    r"(^|/)(Dockerfile|docker-compose[^/]*\.ya?ml|uv\.lock|requirements\.lock|"
+    r"renovate\.json)$|^docs/|^tests/golden/|^\.github/"
+)
+
+
+def _pins(config: dict) -> list[dict]:
+    return [pin for area in config["areas"] for pin in area["renovate"].get("pins", [])]
+
+
+def _python_regex(pattern: str) -> re.Pattern:
+    return re.compile(re.sub(r"\(\?<(?![=!])", "(?P<", pattern))
+
+
+def _files_with_digest_pins() -> list[str]:
+    found = []
+    for path in sorted(ROOT.rglob("*")):
+        rel = path.relative_to(ROOT).as_posix()
+        if (
+            not path.is_file()
+            or path.suffix not in (".py", ".sh", ".yml", ".yaml")
+            or rel.startswith((".venv/", ".git/", "node_modules/"))
+            or MANAGED_FILE.search(rel)
+        ):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"@sha256:\s*\"?\s*\"?[0-9a-f]{64}", text):
+            found.append(rel)
+    return found
+
+
+def test_every_embedded_image_pin_is_covered_by_a_pin_entry():
+    config = du.load_config(ROOT / du.CONFIG_PATH)
+    covered = {pin["file"] for pin in _pins(config)}
+    # the workflow templates carry action pins instead (manager github-actions)
+    template_actions = {
+        rel for rel in _files_with_digest_pins() if rel.startswith("templates/github/")
+    }
+    pinned = set(_files_with_digest_pins()) - template_actions
+    # files that only talk about the pin format (a regex, not a pin) hold no digest
+    assert pinned == covered, pinned ^ covered
+
+
+def test_every_pin_pattern_finds_its_pin_with_name_tag_and_digest():
+    config = du.load_config(ROOT / du.CONFIG_PATH)
+    for pin in _pins(config):
+        text = (ROOT / pin["file"]).read_text(encoding="utf-8")
+        matches = list(_python_regex(pin["pattern"]).finditer(text))
+        assert len(matches) == 1, pin["file"]
+        groups = matches[0].groupdict()
+        assert re.fullmatch(r"[\w./-]+", groups["depName"]), pin["file"]
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", groups["currentDigest"])
+        assert DIGEST_PIN.search(text)
+
+
+def test_pins_are_updated_by_one_tool_only(repo):
+    renovate, _ = _generate(repo, "both")
+    pinned = {p["file"] for p in _pins(du.load_config(repo / du.CONFIG_PATH))}
+    managers = renovate["customManagers"]
+    for file in pinned:
+        patterns = [
+            m for m in managers if m["managerFilePatterns"] == [du.glob_pattern(file)]
+        ]
+        assert len(patterns) == 1, file
+    # Dependabot only reads Dockerfiles below deployment/ and scanners/, the
+    # workflows and the Python project: none of the pinned files
+    assert not [
+        f for f in pinned if f.endswith("Dockerfile") or f.startswith(".github")
+    ]
+
+
+def test_workflow_templates_are_read_by_renovate_and_ceded_files_are_not(repo):
+    for tool in ("both", "renovate"):
+        renovate, _ = _generate(repo, tool)
+        assert "github-actions" in renovate["enabledManagers"]
+        assert renovate["github-actions"]["managerFilePatterns"] == [
+            "/^templates/github/[^/]*\\.yml$/"
+        ]
+
+
+def test_dependabot_mode_reports_the_unreachable_pins(repo, caplog):
+    with caplog.at_level(logging.WARNING):
+        _generate(repo, "dependabot")
+    assert "not updated automatically: embedded-image-pins" in caplog.text
+    assert "not updated automatically: template-actions" in caplog.text
+
+
+def test_a_pin_without_digest_group_is_rejected(repo):
+    path = repo / du.CONFIG_PATH
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    pins = next(a for a in data["areas"] if a["id"] == "embedded-image-pins")
+    pins["renovate"]["pins"][0]["pattern"] = '"(?<depName>[a-z/]+):x"'
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    assert du.main(["--root", str(repo)]) == 2
+
+
+# --------------------------------------------------------------------------
+# agent/versions.lock: a new version needs its own checksum
+# --------------------------------------------------------------------------
+
+
+def _edit_dockerfile(repo: Path, arg: str, value: str) -> None:
+    path = repo / "agent" / "Dockerfile"
+    text = path.read_text(encoding="utf-8")
+    edited = re.sub(rf"^ARG {arg}=\S+$", f"ARG {arg}={value}", text, flags=re.MULTILINE)
+    assert edited != text, arg
+    path.write_text(edited, encoding="utf-8")
+
+
+def test_the_committed_lock_backs_the_dockerfile():
+    config = du.load_config(ROOT / du.CONFIG_PATH)
+    assert not du.check_version_lock(config, ROOT)
+
+
+def test_a_renovate_style_version_bump_without_checksum_is_red(repo, caplog):
+    _edit_dockerfile(repo, "TRIVY_VERSION", "9.9.9")
+    _set_tool(repo, "both")
+    with caplog.at_level(logging.ERROR):
+        assert du.main(["--root", str(repo), "--check"]) == 1
+    assert "TRIVY_VERSION=9.9.9: version changed without a new checksum" in caplog.text
+
+
+def test_a_bump_with_a_new_checksum_still_needs_the_lock_entry(repo):
+    _edit_dockerfile(repo, "TRIVY_VERSION", "9.9.9")
+    _edit_dockerfile(repo, "TRIVY_SHA256", "ab" * 32)
+    _set_tool(repo, "both")
+    assert du.main(["--root", str(repo), "--check"]) == 1
+    assert du.main(["--root", str(repo), "--update-lock"]) == 0
+    assert du.main(["--root", str(repo), "--check"]) == 0
+    lock = (repo / du.LOCK_PATH).read_text(encoding="utf-8")
+    assert f"TRIVY_VERSION 9.9.9 {'ab' * 32}" in lock
+    assert "TRIVY_VERSION 0.72.0" in lock  # earlier entries stay
+
+
+def test_recording_a_new_version_with_the_old_checksum_is_still_red(repo, caplog):
+    _edit_dockerfile(repo, "TRIVY_VERSION", "9.9.9")
+    _set_tool(repo, "both")
+    with caplog.at_level(logging.ERROR):
+        assert du.main(["--root", str(repo), "--update-lock"]) == 1
+    assert "versions 0.72.0 and 9.9.9 share one checksum" in caplog.text
+
+
+def test_a_changed_checksum_for_a_recorded_version_is_red(repo, caplog):
+    _edit_dockerfile(repo, "GITLEAKS_SHA256", "cd" * 32)
+    _set_tool(repo, "both")
+    with caplog.at_level(logging.ERROR):
+        assert du.main(["--root", str(repo), "--check"]) == 1
+    assert "GITLEAKS_VERSION=8.30.1: the checksum differs from the lock" in caplog.text
+
+
+def test_a_malformed_lock_line_is_reported(repo, caplog):
+    path = repo / du.LOCK_PATH
+    path.write_text(path.read_text() + "TRIVY_VERSION 1.0 nothex\n", encoding="utf-8")
+    _set_tool(repo, "both")
+    with caplog.at_level(logging.ERROR):
+        assert du.main(["--root", str(repo), "--check"]) == 1
+    assert "expected '<ARG> <version> <checksum>'" in caplog.text

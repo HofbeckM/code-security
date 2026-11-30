@@ -39,23 +39,36 @@ to "nothing accepted"). A damaged or foreign file also ends the run with exit co
   `github/codeql-action/upload-sarif` on GitHub. Results are published even when the gate is
   red.
 - **No pull requests from forks** on a self-hosted agent: the Azure template refuses them
-  (`System.PullRequest.IsFork`), the GitHub workflow skips them and never uses
-  `pull_request_target`.
+  (`System.PullRequest.IsFork`) in its first step, before anything is checked out, the
+  GitHub workflow skips them and never uses `pull_request_target`. Both are only a second
+  line of defence (the pipeline file of a pull request validation can come from the pull
+  request itself); the first one is the repository setting described below.
+- **Two pools, two agents.** Pull request jobs run foreign code. They run in their own pool
+  (`agentPoolPr`, default `self-hosted-scanners-pr`) on their own agent container
+  (`ci-agent`); the main job and Renovate (`agentPoolMain`, default
+  `self-hosted-scanners-main`) run on another one (`ci-agent-main`) with its own cache
+  directory. Never register both in one pool or on one agent: a pull request job could
+  otherwise leave something behind for a later job that holds the DefectDojo key or the
+  Renovate token (see [ci-agent.md](ci-agent.md)).
 
 ## Azure DevOps
 
 1. Reference the Testcenter repository under `resources.repositories` (alias `testcenter`)
    and include the step template with `@testcenter`, see the example.
-2. **Pool:** the example uses a self-hosted pool (parameter `agentPool`, default
-   `self-hosted-scanners`); the agent image is described in [ci-agent.md](ci-agent.md). The
-   templates never request a Microsoft-hosted agent.
+2. **Pools:** the example uses two self-hosted pools (parameters `agentPoolPr` and
+   `agentPoolMain`, defaults `self-hosted-scanners-pr` and `self-hosted-scanners-main`);
+   `templates/azure/renovate.yml` uses the main pool. The agent image is described in
+   [ci-agent.md](ci-agent.md). The templates never request a Microsoft-hosted agent.
 3. **Variable group** `testcenter-main` with the secret variables `SonarToken`,
-   `DefectDojoApiKey` (optional `NvdApiKey`). Reference it only from the main job and
+   `DefectDojoApiKey` (optional `NvdApiKey`: the only place where the NVD key lives, the agent
+   container has none). Reference it only from the main job and
    restrict the group to the main pipeline. The pull request job references no group.
 4. **Pull requests:** for Azure Repos add the pipeline as *build validation* of the main
    branch and set it to **Optional**; a required check would block pull requests while the
-   agent is offline. For a GitHub repository switch off "Build pull requests from forks" or
-   at least "Make secrets available to builds of forks".
+   agent is offline. Pull requests from forks must not run on these agents: switch **off**
+   "Build pull requests from forks" for a GitHub repository (there is no weaker option; fork
+   code on a self-hosted agent is not supported). With Azure Repos, only people who can
+   push to the repository can open pull requests.
 5. Set `mainPipelineId` of the pull request job to the definition id of the pipeline, so it can
    fetch the artifact `AcceptedKeys` of the last main run.
 
@@ -67,7 +80,10 @@ out the Testcenter at a pinned commit, starts the scanner containers (Docker exe
 needs Docker on the runner.
 
 - **Cost:** a run uses the GitHub Actions minutes of the project that contains the copy (the
-  Testcenter repository itself runs nothing of it). A self-hosted runner avoids that.
+  Testcenter repository itself runs nothing of it). A self-hosted runner avoids that, but
+  only for a private repository whose pull request authors are all trusted; never in a
+  public repository, and set "Require approval for all outside collaborators". The `if:`
+  that skips forks is part of the workflow file and not a barrier by itself.
 - Actions are pinned to a commit (Dependabot or Renovate keep them current).
 - The job permissions are `contents: read` and `security-events: write` (SARIF upload); the
   pull request job also gets `actions: read` to download the artifact of the main run.

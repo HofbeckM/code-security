@@ -17,8 +17,7 @@ import shutil
 
 import pytest
 
-from scripts import baseline_gate, scan, scanners
-from scripts.config_manager import ConfigManager
+from scripts import baseline_gate, scan
 from tests.e2e.scanner_containers import scanner_workspace
 from tests.fixtures.fixture_repo import (
     LINE_SHIFT,
@@ -26,6 +25,7 @@ from tests.fixtures.fixture_repo import (
     SECRET_FILE,
     secret_value,
 )
+from tests.scan_support import prepare_docker_scan
 
 pytestmark = pytest.mark.e2e
 
@@ -49,15 +49,8 @@ def workspace_fixture(tmp_path_factory):
 @pytest.fixture(name="gate")
 def gate_fixture(workspace, monkeypatch, fixture_repo, tmp_path):
     """Runs the pull request gate for a fixture variant; returns the outcome."""
-    config_path = tmp_path / "repositories.yaml"
-    config_path.write_text(CONFIG, encoding="utf-8")
-    config = ConfigManager(config_path)
-    for module in (scan, scanners):
-        monkeypatch.setattr(module, "REPORTS_DIR", workspace.reports)
-        monkeypatch.setattr(module, "REPOS_DIR", workspace.repos)
-    monkeypatch.setenv("SCAN_EXECUTOR", "docker")
-    monkeypatch.setenv("TRIVY_IMAGE_SCAN", "false")
-    monkeypatch.delenv("HOST_PROJECT_ROOT", raising=False)
+    config = prepare_docker_scan(monkeypatch, tmp_path, CONFIG, workspace)
+    monkeypatch.delenv("DEFECTDOJO_URL", raising=False)
     monkeypatch.delenv("DEFECTDOJO_URL", raising=False)
 
     def run(project: str, variant: str, *options: str) -> dict:

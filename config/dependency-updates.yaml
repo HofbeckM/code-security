@@ -67,6 +67,18 @@ areas:
       directories: [/]
     renovate:
       manager: github-actions
+      # Files Dependabot owns; with "both" Renovate must leave them alone
+      # because it also reads the workflow templates (area below).
+      files: [".github/workflows/**", ".github/actions/**"]
+
+  - id: template-actions
+    description: Actions used by the workflow template for projects that copy it (templates/github)
+    owner: renovate
+    renovate:
+      manager: github-actions
+      # Added to the default patterns of the manager; Dependabot only looks
+      # into .github/workflows.
+      extra_files: ["templates/github/*.yml"]
 
   - id: compose-images
     description: Third-party image tags and digests in the Compose files, including the end-to-end test stack
@@ -80,6 +92,26 @@ areas:
     renovate:
       manager: dockerfile
       file: agent/Dockerfile
+
+  # Image references with a digest that sit in code, not in a Dockerfile or a
+  # Compose file, so no built-in manager sees them. `pattern` is a Renovate
+  # regex with the groups depName, currentValue (the tag, optional) and
+  # currentDigest; it may span the line break of a split string literal.
+  # tests/test_dependency_updates.py fails for any such pin that is missing here.
+  - id: embedded-image-pins
+    description: Image pins in Python and shell code (end-to-end tests, runtime scanner image, smoke test)
+    owner: renovate
+    renovate:
+      manager: regex
+      pins:
+        - file: tests/e2e/scanner_containers.py
+          pattern: '"(?<depName>[\w./-]+):(?<currentValue>[\w.-]+)"\s*"@(?<currentDigest>sha256:[a-f0-9]{64})"'
+        - file: tests/e2e/test_templates_lint.py
+          pattern: '"(?<depName>[\w./-]+)"\s*"@(?<currentDigest>sha256:[a-f0-9]{64})"'
+        - file: scripts/executors/docker.py
+          pattern: '"(?<depName>[\w./-]+):(?<currentValue>[\w.-]+)"\s*"@(?<currentDigest>sha256:[a-f0-9]{64})"'
+        - file: tests/dotnet_smoke.sh
+          pattern: ':-(?<depName>[\w./-]+):(?<currentValue>[\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})\}'
 
   # Every `ARG <NAME>_VERSION` of agent/Dockerfile needs exactly one entry
   # here, and its `<NAME>_SHA256` / `<NAME>_SHA512` is named under `checksum`.

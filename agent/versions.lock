@@ -1,0 +1,15 @@
+# Verified tool versions of agent/Dockerfile: <ARG> <version> <checksum>.
+# Append a line when a version and its vendor checksum change together; never
+# edit or remove one (`python -m scripts.dependency_updates --update-lock`).
+# The check fails for a Dockerfile version that is not listed with its checksum,
+# and for one checksum listed under two versions of the same tool.
+AZP_AGENT_VERSION 5.282.0 d7a8f9cc0241dbd2d1b26b7ee225ca518fd07e62176aa04668ef1a90a9e41188
+TRIVY_VERSION 0.72.0 bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea
+GITLEAKS_VERSION 8.30.1 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+OSV_SCANNER_VERSION 2.4.0 15314940c10d26af9c6649f150b8a47c1262e8fc7e17b1d1029b0e479e8ed8a0
+DEPENDENCY_CHECK_VERSION 13.0.0 44d920d1ec03e948df862a253f0912782a31b9beee8a7c8895b9cb95760176ed
+SONAR_SCANNER_VERSION 8.5.0.16571 62a200079f5ed38682e59ce5fb507f75b7a3c8dd672cfaf647be15a2406422cd
+DOTNET_SONARSCANNER_VERSION 12.1.0.12898 b056522e359014df7929fdc77651a55ec15daa0f4f18982bf290995a297bd6cc
+DOTNET_SDK_VERSION 10.0.404 577d0eb17fec33d029104c5c63a1ab0accc3e28776274abef2218dbac5af18d2109b5406d26b31d76f5c245215e3ba0926a94c20246c672c41847c9e1eb1dc50
+JDK_VERSION 21.0.13.1_2 bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
+NODE_VERSION 24.22.3 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb

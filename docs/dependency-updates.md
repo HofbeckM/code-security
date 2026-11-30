@@ -53,8 +53,8 @@ Renovate is never run by a workflow in this repository (no Actions minutes).
   `renovate.json`; nothing else is needed. The app is free for public and
   private repositories ("Renovate Community Cloud", price $0 in the
   [GitHub Marketplace listing](https://github.com/marketplace/renovate)).
-- **Azure DevOps:** use `templates/azure/renovate.yml` on a self-hosted pool
-  (`platform=azure`). It needs a variable group `renovate-secrets` with the secret
+- **Azure DevOps:** use `templates/azure/renovate.yml` on the self-hosted **main** pool
+  (`platform=azure`; never the pull request pool, see [pipelines.md](pipelines.md)). It needs a variable group `renovate-secrets` with the secret
   variables `RENOVATE_TOKEN` (service-account token) and, optionally,
   `GITHUB_COM_TOKEN` (a token without scopes; without it Renovate skips tool
   versions that are looked up on github.com). The template writes the tokens to
@@ -65,12 +65,31 @@ Dependabot is configured by `.github/dependabot.yml` and needs no extra setup on
 GitHub. GitHub security alerts for dependencies are a repository setting and
 work independently of `tool`.
 
+## Pins in code and templates
+
+References that no built-in manager reads are listed in the control file and updated by
+Renovate only (Dependabot cannot see them, `tool: dependabot` reports them as not updated):
+
+- `embedded-image-pins`: image name, tag and digest in Python and shell code (the end-to-end
+  test images, the runtime scanner image, the smoke test). Each pin has a regex with the
+  groups `depName`, `currentValue` and `currentDigest`; a test fails when a new digest pin
+  appears in code without an entry.
+- `template-actions`: the actions of the workflow template `templates/github/`, which
+  projects copy. With `both`, Renovate leaves `.github/workflows` to Dependabot.
+
+`agent/versions.lock` records each verified agent tool version with its checksum. A pull
+request that only raises a `*_VERSION` fails the lint job until a person adds the vendor
+checksum (`python -m scripts.dependency_updates --update-lock`), so a stale checksum is
+caught without building the large image in CI.
+
 ## Cost
 
 - Dependabot update jobs run on GitHub-hosted runners that GitHub does not bill:
   the page "About billing for GitHub Actions" lists "For Dependabot" under
   "The use of standard GitHub-hosted runners is free"
   (<https://docs.github.com/en/billing/managing-billing-for-your-products/managing-billing-for-github-actions/about-billing-for-github-actions>).
+- Every update pull request (Dependabot or Renovate) starts `ci.yml`; in a private
+  repository that uses Actions minutes.
 - The Mend Renovate app is free (see the Marketplace listing above).
 - The Azure template runs on your own pool and costs agent time only.
 

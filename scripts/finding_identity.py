@@ -31,7 +31,8 @@ _VERSION = "identity-v2"
 
 _CONFIDENCE_RE = re.compile(r"\(\d+% confidence\)")
 _LINE_REF_RE = re.compile(r"\bline \d+\b")
-_LOCATION_PREFIX_RE = re.compile(r"^[^:\s][^:]*:\d+(?::\d+)?:\s*")
+# "path:12: text" (vulture, ZAP) and "path:12 text" (pip-missing-reqs)
+_LOCATION_PREFIX_RE = re.compile(r"^[^:\s][^:]*:\d+(?::\d+)?(?::\s*|\s+)")
 _SPACE_RE = re.compile(r"\s+")
 
 

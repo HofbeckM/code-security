@@ -353,3 +353,115 @@ def test_defectdojo_migrates_legacy_tickets_without_duplicates(findings):
     stats = tracker.sync(copy.deepcopy(findings), TOOLS)
     assert stats["created"] == 0 and stats["updated"] == 0
     assert stored == settled
+
+
+# ==========================================================================
+# Migration of risk-accepted tickets, followed by a line shift
+# ==========================================================================
+
+
+@pytest.fixture(name="shifted_findings")
+def fixture_shifted_findings(tmp_path):
+    reports = tmp_path / "shifted"
+    write_json(reports / "sonarqube" / "r.json", sonar_report(shift=6))
+    write_json(reports / "gitleaks" / "r.json", [gitleaks_item(11)])
+    return parse_reports(reports)[0]
+
+
+def gitleaks_key_of(findings):
+    return next(f["_dedup_key"] for f in findings if f["_tool"] == "gitleaks")
+
+
+def test_faraday_migrates_risk_accepted_tickets(findings, shifted_findings):
+    client = FakeFaraday()
+    secret_key = gitleaks_key_of(findings)
+
+    def run(items, accepted):
+        return import_findings_to_faraday(
+            client,
+            "WS",
+            copy.deepcopy(items),
+            complete_tools=set(TOOLS),
+            accepted_out=accepted,
+        )
+
+    run(as_legacy(findings), set())
+    ticket = next(v for v in client.vulns if "gitleaks" in v["name"].lower())
+    ticket["status"] = "risk-accepted"
+
+    accepted: set[str] = set()
+    stats = run(findings, accepted)
+    assert stats["created"] == 0 and secret_key in accepted
+    assert ticket["status"] == "risk-accepted"
+    assert f"dedup_key:{secret_key}" in ticket["desc"]
+
+    accepted = set()
+    stats = run(shifted_findings, accepted)
+    assert stats["created"] == 0 and accepted == {secret_key}
+    assert len(client.vulns) == 3
+
+
+def test_github_migrates_risk_accepted_tickets(github, findings, shifted_findings):
+    secret_key = gitleaks_key_of(findings)
+    github.sync(as_legacy(findings), TOOLS)
+    issues = github._client.issues
+    accepted_issue = next(i for i in issues.values() if "Gitleaks" in i["title"])
+    accepted_issue.update(state="closed", state_reason="not_planned")
+
+    stats = github.sync(findings, TOOLS)
+    assert stats["created"] == 0 and secret_key in github.accepted_keys
+    assert f"{secret_key} -->" in accepted_issue["body"]
+    assert accepted_issue["state"] == "closed"
+
+    stats = github.sync(shifted_findings, TOOLS)
+    assert stats["created"] == 0 and len(issues) == 3
+    assert github.accepted_keys == {secret_key}
+
+
+def test_defectdojo_migrates_risk_accepted_tickets(findings, shifted_findings):
+    tracker = defectdojo.DefectDojoTracker("p", DefectDojoSettings())
+    tracker._client = FakeDefectDojo()
+    tracker._test = {"id": 1, "test_type": 1}
+    secret_key = gitleaks_key_of(findings)
+    tracker.sync(as_legacy(findings), TOOLS)
+    stored = tracker._client.findings
+    accepted_finding = next(f for f in stored.values() if "Gitleaks" in f["title"])
+    accepted_finding.update(active=False, risk_accepted=True)
+
+    stats = tracker.sync(copy.deepcopy(findings), TOOLS)
+    assert stats["created"] == 0 and secret_key in tracker.accepted_keys
+    assert accepted_finding["unique_id_from_tool"] == secret_key
+    assert accepted_finding["risk_accepted"] and not accepted_finding["active"]
+
+    stats = tracker.sync(copy.deepcopy(shifted_findings), TOOLS)
+    assert stats["created"] == 0 and len(stored) == 3
+    assert tracker.accepted_keys == {secret_key}
+
+
+# ==========================================================================
+# pip-check-reqs output format ("path:line dist=... module=...")
+# ==========================================================================
+
+
+def test_pip_missing_reqs_key_ignores_line_but_not_file_or_module(tmp_path):
+    def report(entries):
+        return write_json(tmp_path / "m.json", {"pip_check_reqs": {"missing": entries}})
+
+    first = parse_unused_deps_findings(
+        report(["app/main.py:3 dist=requests module=requests"])
+    )
+    moved = parse_unused_deps_findings(
+        report(["app/main.py:9 dist=requests module=requests"])
+    )
+    assert keys(first) == keys(moved)
+    other_file = parse_unused_deps_findings(
+        report(["app/other.py:3 dist=requests module=requests"])
+    )
+    other_module = parse_unused_deps_findings(
+        report(["app/main.py:3 dist=PyYAML module=yaml"])
+    )
+    assert keys(first) != keys(other_file)
+    assert keys(first) != keys(other_module)
+    assert ident.normalize_text("app/main.py:3 dist=requests module=requests") == (
+        "dist=requests module=requests"
+    )

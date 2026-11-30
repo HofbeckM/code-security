@@ -634,12 +634,13 @@ def import_findings_to_faraday(
     # Load existing vulns for deduplication
     existing_vulns = client.get_all_vulns_paged(workspace_name)
     existing_dedup_keys = _extract_dedup_keys(existing_vulns)
+    accepted_keys = {
+        key
+        for v in existing_vulns
+        if v.get("status") == "risk-accepted" and (key := _vuln_dedup_key(v))
+    }
     if accepted_out is not None:
-        accepted_out.update(
-            key
-            for v in existing_vulns
-            if v.get("status") == "risk-accepted" and (key := _vuln_dedup_key(v))
-        )
+        accepted_out.update(accepted_keys)
 
     logger.info(
         "Existing findings in Faraday: %d (%d of them with dedup_key)",
@@ -657,6 +658,15 @@ def import_findings_to_faraday(
         complete_tools,
         stats,
     )
+
+    if accepted_out is not None:
+        # Accepted tickets still carrying an old key are re-keyed below; the
+        # gate must already count them as accepted under the new key.
+        accepted_out.update(
+            key
+            for key, aliases in alias_keys.items()
+            if accepted_keys.intersection(aliases)
+        )
 
     adopted_ids, new_findings = _adopt_merged(
         client,

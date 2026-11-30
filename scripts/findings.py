@@ -796,7 +796,9 @@ def parse_unused_deps_findings(report_path: Path) -> list[dict]:
     # pip-check-reqs: missing / unused dependencies
     pip_data = data.get("pip_check_reqs", {})
     for item in pip_data.get("missing", []):
-        identity = _text_identity("missing-dep", "", item, item)
+        # pip-check-reqs: "app/main.py:3 dist=requests module=requests"
+        source_file = item.partition(":")[0] if ":" in item else ""
+        identity = _text_identity("missing-dep", source_file, item, item)
         findings.append(
             {
                 "name": f"[UnusedDeps] Missing dependency: {item[:100]}",

@@ -12,16 +12,21 @@ from the upstream scanner images and removes them afterwards. It refuses to
 run if containers of these names already exist. The vulnerability databases
 are downloaded once into named volumes (``scanner-e2e-*``) and reused.
 
-Environment: ``E2E_TRIVY_IMAGE``, ``E2E_OSV_IMAGE``, ``E2E_GITLEAKS_IMAGE``
-select other images.
+The default images are pinned by digest: Trivy and Gitleaks use the digests
+of the project's own Dockerfiles, OSV-Scanner a fixed upstream release (the
+project builds its OSV image from source). Environment: ``E2E_TRIVY_IMAGE``,
+``E2E_OSV_IMAGE``, ``E2E_GITLEAKS_IMAGE`` select other images (for example
+the hardened images built from ``scanners/``).
 """
 
 # pylint: disable=protected-access,redefined-outer-name
 
 import json
 import os
+import re
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -36,10 +41,26 @@ from tests.fixtures.fixture_repo import (
 
 pytestmark = pytest.mark.e2e
 
+ROOT = Path(__file__).resolve().parents[2]
+OSV_IMAGE = (
+    "ghcr.io/google/osv-scanner:v2.2.2"
+    "@sha256:fd62daecbaaed24442031574540e8af6dbaf0ab0a3e28c626bec0dd235a28346"
+)
+
+
+def pinned_base_image(scanner: str) -> str:
+    """The ``FROM`` image (with digest) of a scanner Dockerfile of the project."""
+    text = (ROOT / "scanners" / scanner / "Dockerfile").read_text(encoding="utf-8")
+    match = re.search(r"^FROM\s+(\S+@sha256:[0-9a-f]{64})", text, re.MULTILINE)
+    assert match, scanner
+    return match.group(1)
+
+
 IMAGES = {
-    "trivy_scanner": os.getenv("E2E_TRIVY_IMAGE", "aquasec/trivy:latest"),
-    "osv_scanner": os.getenv("E2E_OSV_IMAGE", "ghcr.io/google/osv-scanner:v2.2.2"),
-    "gitleaks_scanner": os.getenv("E2E_GITLEAKS_IMAGE", "zricethezav/gitleaks:v8.30.1"),
+    "trivy_scanner": os.getenv("E2E_TRIVY_IMAGE") or pinned_base_image("trivy"),
+    "osv_scanner": os.getenv("E2E_OSV_IMAGE") or OSV_IMAGE,
+    "gitleaks_scanner": os.getenv("E2E_GITLEAKS_IMAGE")
+    or pinned_base_image("gitleaks"),
 }
 CACHES = {
     "trivy_scanner": ("scanner-e2e-trivy-cache", "/root/.cache/trivy"),
@@ -165,10 +186,14 @@ def test_without_a_baseline_the_gate_is_an_error(gate):
     assert outcome["data"] is None
 
 
-def add_secret_line(repo, suffix: str) -> None:
+def add_secret_line(
+    repo, suffix: str, name: str = "extra.py", prefix: str = "", extra=None
+) -> None:
     repo.git("checkout", "-q", "-b", "pr", "fixed")
-    target = repo.path / "app" / "extra.py"
-    target.write_text(f'TOKEN = "{secret_value()}"{suffix}\n', encoding="utf-8")
+    target = repo.path / "app" / name
+    target.write_text(f'{prefix}TOKEN = "{secret_value()}"{suffix}\n', encoding="utf-8")
+    for other, text in (extra or {}).items():
+        (repo.path / other).write_text(text, encoding="utf-8")
     repo.git("add", "-A")
     repo.git("commit", "-q", "-m", "test: add a token")
     assert SECRET_FILE  # the fixture's own secret file is not touched
@@ -199,3 +224,22 @@ def test_the_same_secret_without_a_marker_is_found_by_gitleaks(gate):
     assert [row["tool"] for row in rows] == ["gitleaks"]
     assert rows[0]["file"].endswith("/app/extra.py")  # gitleaks reports container paths
     assert secret_value() not in json.dumps(outcome["data"])
+
+
+@pytest.mark.parametrize(
+    ("project", "kwargs"),
+    [
+        ("e2e-attr", {"extra": {".gitattributes": "*.py -diff\n"}}),
+        ("e2e-binary", {"extra": {".gitattributes": "*.py binary\n"}}),
+        ("e2e-plus", {"name": "extra.txt", "prefix": "++ "}),
+    ],
+)
+def test_a_marker_cannot_be_smuggled_past_the_detector(gate, project, kwargs):
+    add_secret_line(gate.repo, "  # gitleaks:allow", **kwargs)
+
+    outcome = gate(project, "pr", "--baseline-ref", "fixed")
+
+    assert outcome["code"] == 2
+    assert [row["rule"] for row in outcome["data"]["new"]] == [
+        baseline_gate.MARKER_RULE
+    ]

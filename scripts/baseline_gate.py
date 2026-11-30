@@ -62,7 +62,7 @@ INLINE_ALLOW_MARKER = re.compile(
 )
 
 _MAX_UNTRACKED_BYTES = 1_000_000
-_HUNK_RE = re.compile(r"^@@ -\S+ \+(\d+)(?:,\d+)? @@")
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 class BaselineError(RuntimeError):
@@ -141,19 +141,42 @@ def resolve_merge_base(source: Path, ref: str | None) -> str:
 
 
 def _added_lines_of_diff(diff: str) -> dict[str, list[tuple[int, str]]]:
+    """Added lines per file, read with the hunk lengths of the diff.
+
+    A line is only a file header before the first hunk of a file, and inside a
+    hunk exactly the announced number of lines is consumed. So an added line
+    that itself starts with ``++ `` or ``-- `` cannot be mistaken for a header.
+    """
     added: dict[str, list[tuple[int, str]]] = {}
     path: str | None = None
-    line_no = 0
+    in_header = False
+    old_left = new_left = line_no = 0
     for raw in diff.splitlines():
-        if raw.startswith("+++ "):
-            target = raw[4:]
+        if old_left > 0 or new_left > 0:
+            if raw.startswith("+") and new_left > 0:
+                if path is not None:
+                    added.setdefault(path, []).append((line_no, raw[1:]))
+                line_no += 1
+                new_left -= 1
+            elif raw.startswith("-") and old_left > 0:
+                old_left -= 1
+            elif raw.startswith(" ") and old_left > 0 and new_left > 0:
+                old_left -= 1
+                new_left -= 1
+                line_no += 1
+            continue
+        if raw.startswith("diff --git "):
+            path, in_header = None, True
+        elif in_header and raw.startswith("+++ "):
+            target = raw[4:].rstrip("\t")
             path = None if target == "/dev/null" else target
         elif raw.startswith("@@"):
+            in_header = False
             match = _HUNK_RE.match(raw)
-            line_no = int(match.group(1)) if match else 0
-        elif raw.startswith("+") and path is not None:
-            added.setdefault(path, []).append((line_no, raw[1:]))
-            line_no += 1
+            if match:
+                old_left = int(match.group(1) or 1)
+                line_no = int(match.group(2))
+                new_left = int(match.group(3) or 1)
     return added
 
 
@@ -180,7 +203,11 @@ def added_lines(source: Path, merge_base: str) -> dict[str, list[tuple[int, str]
         "diff",
         "--unified=0",
         "--no-color",
+        # Attributes of the pull request (``-diff``, ``binary``) and drivers
+        # must not turn the diff into "Binary files differ".
+        "--text",
         "--no-ext-diff",
+        "--no-textconv",
         "--no-renames",
         "--no-prefix",
         merge_base,

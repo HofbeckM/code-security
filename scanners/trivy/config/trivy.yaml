@@ -14,6 +14,23 @@ ignore:
 
 # Scan options
 scan:
+  # Directories to skip (glob patterns relative to the scan root; "**/" matches
+  # at any depth)
+  skip-dirs:
+    - "**/.git"
+    - "**/node_modules"
+    - "**/__pycache__"
+    - "**/.venv"
+    - "**/venv"
+    - "**/env"
+    - "**/.mypy_cache"
+    - "**/.pytest_cache"
+    - "**/htmlcov"
+    - "**/reports"
+    - "**/dist"
+    - "**/build"
+    - "**/*.egg-info"
+
   # Container Image Scans
   image:
     # Scan layers individually
@@ -21,24 +38,6 @@ scan:
     # Search for secrets in the image
     secret: true
   
-  # Filesystem Scans
-  fs:
-    # Directories to skip
-    skip-dirs:
-      - ".git"
-      - "node_modules"
-      - "__pycache__"
-      - ".venv"
-      - "venv"
-      - "env"
-      - ".mypy_cache"
-      - ".pytest_cache"
-      - "htmlcov"
-      - "reports"
-      - "dist"
-      - "build"
-      - "*.egg-info"
-    
   # IaC Scans (Terraform, CloudFormation, Kubernetes)
   config:
     # Policy directory

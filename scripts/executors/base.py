@@ -142,10 +142,6 @@ class Executor(ABC):
     # Whether Trivy image scans (registry/daemon access) are possible.
     supports_image_scans = False
 
-    # Whether the scanners see the host file system (a link to a checkout
-    # works) or run in containers that only see mounted directories.
-    shares_host_paths = False
-
     # Scanners this executor deliberately does not run (not a failure).
     skipped_scanners: frozenset[str] = frozenset()
 

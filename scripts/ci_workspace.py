@@ -8,8 +8,8 @@ A pipeline run must never see results, files or credentials of another run:
 - the report directory is emptied before the scans and the reports of
   scanners that did not succeed are removed afterwards, so that only a
   scanner that really ran counts as complete;
-- the checkout is made visible to the scanners as ``repos/<project>``
-  (a link, or a copy for Docker containers and for pull requests) and is
+- the checkout is made visible to the scanners as ``repos/<project>`` (always
+  a copy, never a link: Trivy scans nothing through a link as its root) and is
   removed again after the run, whatever its outcome (the reports stay);
 - in pull request runs the write credentials of the ticket trackers are
   removed from the process environment and the scanner configuration files of
@@ -208,14 +208,16 @@ def _config_filter(source: Path) -> Callable[[str, list[str]], set[str]]:
 
 
 def stage_source(
-    repos_dir: Path, project: str, source: Path, *, copy: bool, sanitize: bool
+    repos_dir: Path, project: str, source: Path, *, sanitize: bool
 ) -> bool:
     """
     Makes the checkout visible to the scanners as repos/<project>.
 
-    A link is used if the scanners see the host file system. A copy is made if
-    they run in containers (a link would point nowhere) or if scanner
-    configuration files of the repository must be left out (sanitize).
+    The scanners get a copy, never a link. Trivy does not enter a link given as
+    its root and reports no finding at all, and containers cannot follow a link
+    to the host. A copy also lets sanitize leave out the scanner configuration
+    files of the repository. The folder is a plain directory for every executor
+    (read-only root, tmpfs and bind mounts alike).
     An existing link or a copy made by an earlier run is replaced; any other
     directory is never touched.
     """
@@ -231,9 +233,6 @@ def stage_source(
         shutil.rmtree(target)
     marker.unlink(missing_ok=True)
     source = source.resolve()
-    if not (copy or sanitize):
-        target.symlink_to(source, target_is_directory=True)
-        return True
     shutil.copytree(
         source,
         target,
@@ -271,7 +270,7 @@ def stage_revision(repos_dir: Path, project: str, git_dir: Path, revision: str) 
         except (OSError, tarfile.TarError):
             logger.exception("The revision %s could not be exported", revision)
             return False
-        return stage_source(repos_dir, project, tree, copy=True, sanitize=True)
+        return stage_source(repos_dir, project, tree, sanitize=True)
 
 
 def unstage(repos_dir: Path, project: str) -> None:

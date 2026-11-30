@@ -9,6 +9,7 @@ that a run can warn instead of staying silent.
 """
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -134,3 +135,49 @@ def find_gaps(root: Path) -> list[str]:
             f"cannot be resolved and are not scanned - {ecosystem.remedy}"
         )
     return gaps
+
+
+# Files the software-composition scanners read directly (locks, requirement
+# lists, module files). A source tree with one of them that yields no package
+# at all was not scanned, whatever the exit code of the scanner says.
+_SCANNABLE_NAMES = frozenset(
+    {
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "Pipfile.lock",
+        "poetry.lock",
+        "uv.lock",
+        "Cargo.lock",
+        "Gemfile.lock",
+        "composer.lock",
+        "packages.lock.json",
+        "go.mod",
+        "pom.xml",
+    }
+)
+
+# Folders the scanners leave out on their own (see scanners/trivy/config).
+_SCAN_PRUNED_DIRS = _SKIPPED_DIRS | frozenset(
+    {"env", ".mypy_cache", ".pytest_cache", "htmlcov", "reports", "dist", "build"}
+)
+
+
+def _is_scannable(name: str) -> bool:
+    return name in _SCANNABLE_NAMES or (
+        name.startswith("requirements") and name.endswith(".txt")
+    )
+
+
+def scannable_manifests(root: Path) -> list[str]:
+    """Paths (relative to ``root``) of files that the scanners must find packages in."""
+    found: list[str] = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in _SCAN_PRUNED_DIRS)
+        found += [
+            (Path(folder) / name).relative_to(root).as_posix()
+            for name in sorted(files)
+            if _is_scannable(name)
+        ]
+    return found

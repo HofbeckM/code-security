@@ -74,7 +74,6 @@ class NativeExecutor(Executor):
 
     name = "native"
     supports_image_scans = False
-    shares_host_paths = True
     skipped_scanners = frozenset({"unused_deps"})
 
     @staticmethod

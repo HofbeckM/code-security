@@ -67,10 +67,10 @@ from scripts.config_manager import (
     load_project_file,
     valid_project_name,
 )
-from scripts.executors import get_executor
 from scripts.process_utils import ensure_shared_dir, run_cmd
 from scripts.sarif import export_sarif
 from scripts.scanners import (
+    COVERAGE_WARNINGS,
     REPORTS_DIR,
     REPOS_DIR,
     SCANNER_MAP,
@@ -486,15 +486,15 @@ def _stage_source(repo: RepositoryConfig, source: Path, mode: str) -> bool:
     """
     Makes the checkout visible as repos/<name> (see ci_workspace.stage_source).
 
-    Containers cannot follow a link to the checkout, so they get a copy; a pull
-    request copy also leaves out the scanner configuration of the repository.
+    Scanners always get a copy, never a link: Trivy scans nothing through a
+    link as its root, and containers cannot follow one at all. A pull request
+    copy also leaves out the scanner configuration of the repository.
     """
     try:
         return ci_workspace.stage_source(
             REPOS_DIR,
             repo.name,
             source,
-            copy=not get_executor().shares_host_paths,
             sanitize=mode == CI_PR,
         )
     except OSError:
@@ -519,6 +519,7 @@ def _scan_and_collect(
     (True: no update and no download, False: a local copy that is refreshed).
     """
     SKIPPED_SCANNERS.clear()
+    COVERAGE_WARNINGS.clear()
     policy = (
         contextlib.nullcontext()
         if frozen is None
@@ -680,6 +681,7 @@ def scan_ci(  # pylint: disable=too-many-arguments,too-many-positional-arguments
                 scanners,
                 skip_sonarqube,
             )
+            results["warnings"] += COVERAGE_WARNINGS  # those of the head scan
             if "workspace" in results["scans"] or "source" in results["scans"]:
                 return results  # no clean, complete set of reports to evaluate
             if base_run is not None and base_run.merge_base:

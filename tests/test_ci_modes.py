@@ -109,8 +109,7 @@ def test_options_are_off_by_default():
 
 
 def test_ci_main_scans_the_checkout_syncs_and_writes_sarif(env, monkeypatch):
-    # Scanners on the host see the checkout through a link (containers get a
-    # copy, see test_docker_executor_gets_a_copy_of_the_checkout)
+    # Scanners of every executor see a copy of the checkout, never a link
     monkeypatch.setenv("SCAN_EXECUTOR", "native")
     use_tracker(monkeypatch, env.calls)
     source = checkout(env.tmp)
@@ -118,9 +117,9 @@ def test_ci_main_scans_the_checkout_syncs_and_writes_sarif(env, monkeypatch):
 
     results = scan.scan_ci(env.repo, env.config, scan.CI_MAIN, source, RELAXED)
 
-    # the scanners saw the checkout under repos/<name> (a link, no clone)
+    # the scanners saw the checkout under repos/<name> (a copy, no clone)
     assert env.calls[0] == ("scan", "trivy", True)
-    assert seen["is_link"] and seen["target"] == source.resolve()
+    assert not seen["is_link"]
     assert any(c[0] == "sync" for c in env.calls)
     sarif = json.loads(Path(results["sarif"]).read_text(encoding="utf-8"))
     assert sarif["version"] == "2.1.0"

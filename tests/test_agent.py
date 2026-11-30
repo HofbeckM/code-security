@@ -356,6 +356,24 @@ def test_the_agent_environment_has_no_nvd_key():
     assert "NVD_API_KEY" not in _agent_service()["environment"]
 
 
+def _cache_mount(service):
+    (mount,) = [v for v in service["volumes"] if v["target"] == "/cache"]
+    return mount
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs docker compose")
+def test_only_the_main_agent_can_write_the_scanner_cache():
+    services = _services()
+    pull_request, main = services["ci-agent"], services["ci-agent-main"]
+
+    assert _cache_mount(pull_request)["read_only"] is True
+    assert not _cache_mount(main).get("read_only")
+    assert pull_request["environment"]["AGENT_CACHE_READONLY"] == "true"
+    assert main["environment"]["AGENT_CACHE_READONLY"] == "false"
+    for overlay in ("docker-compose.local.yml", "docker-compose.prod.yml"):
+        assert _cache_mount(_services(overlay)["ci-agent"])["read_only"] is True
+
+
 @pytest.mark.skipif(shutil.which("docker") is None, reason="needs docker compose")
 def test_the_main_agent_has_its_own_pool_cache_and_container_but_the_same_hardening():
     services = _services()
@@ -363,11 +381,8 @@ def test_the_main_agent_has_its_own_pool_cache_and_container_but_the_same_harden
 
     assert pull_request["environment"]["AZP_POOL"] != main["environment"]["AZP_POOL"]
     assert pull_request["container_name"] != main["container_name"]
-    caches = [
-        [v["source"] for v in s["volumes"] if v["target"] == "/cache"]
-        for s in (pull_request, main)
-    ]
-    assert caches[0] and caches[1] and caches[0] != caches[1]
+    caches = [_cache_mount(s) for s in (pull_request, main)]
+    assert caches[0]["source"] == caches[1]["source"]  # the main agent's cache
     for key in ("read_only", "user", "cap_drop", "security_opt", "tmpfs", "networks"):
         assert main[key] == pull_request[key], key
     assert "NVD_API_KEY" not in main["environment"]
@@ -379,3 +394,50 @@ def test_both_agents_restart_in_every_overlay():
         services = _services(overlay)
         for name in ("ci-agent", "ci-agent-main"):
             assert services[name]["restart"] != "no", (overlay, name)
+
+
+def _fill_databases(agent):
+    for name in ("trivy/db/trivy.db", "dependency-check/odc.mv.db"):
+        path = agent.cache / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("db", encoding="utf-8")
+    (agent.cache / "xdg" / "osv-scanner").mkdir(parents=True)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_a_read_only_cache_with_databases_starts_and_is_not_written(agent):
+    _fill_databases(agent)
+    before = sorted(p.relative_to(agent.cache) for p in agent.cache.rglob("*"))
+    agent.cache.chmod(0o500)
+    try:
+        result = agent.run(
+            AGENT_CACHE_READONLY="true",
+            HOME=str(agent.tmp / "home"),
+            AZP_DRY_RUN="true",
+        )
+    finally:
+        agent.cache.chmod(0o700)
+
+    assert result.returncode == 0, result.stdout
+    assert sorted(p.relative_to(agent.cache) for p in agent.cache.rglob("*")) == before
+    assert (agent.tmp / "home" / "cache" / "dependency-check" / "odc.mv.db").is_file()
+
+
+@pytest.mark.parametrize(
+    "missing", ["trivy/db/trivy.db", "xdg/osv-scanner", "dependency-check/odc.mv.db"]
+)
+def test_a_missing_database_in_the_read_only_cache_stops_the_agent(agent, missing):
+    _fill_databases(agent)
+    target = agent.cache / missing
+    if target.is_dir():
+        shutil.rmtree(target)
+    else:
+        target.unlink()
+
+    result = agent.run(AGENT_CACHE_READONLY="true", HOME=str(agent.tmp / "home"))
+
+    assert result.returncode != 0
+    assert f"{agent.cache}/{missing} is missing in the read-only cache" in result.stdout
+    assert "never download" in result.stdout
+    assert agent.calls() == []  # nothing was registered
+    assert not (agent.cache / missing).exists()  # and nothing was fetched

@@ -31,6 +31,13 @@
 #
 # NVD_API_KEY must NOT be set here: it would be readable for every job. Main
 # jobs hand it over in the secrets file of their scan step (docs/pipelines.md).
+#   AGENT_CACHE_READONLY=true
+#                           the cache directory is mounted read-only (pull
+#                           request agent): nothing is created in it, the
+#                           scanner databases must already be there (filled
+#                           by the main agent), otherwise the start fails.
+#                           Writable package caches move to the home directory
+#                           (tmpfs), the Dependency-Check data is copied there.
 #   AGENT_CLEAN_DIRS        colon-separated directories that are emptied at
 #                           every start and after the run, besides the work
 #                           directory (default: reports and staged checkouts)
@@ -42,6 +49,13 @@ AGENT_DIR="${AZP_AGENT_DIR:-/run/azp-agent}"
 WORK_DIR="${AZP_WORK:-/work}"
 CACHE_DIR="${AGENT_CACHE_DIR:-/cache}"
 CACHE_SUBDIRS=(trivy dependency-check nuget npm xdg dotnet)
+CACHE_READONLY="${AGENT_CACHE_READONLY:-false}"
+# Databases a pull request job needs; checked when the cache is read-only.
+REQUIRED_DATABASES=(
+    "trivy/db/trivy.db"
+    "xdg/osv-scanner"
+    "dependency-check/odc.mv.db"
+)
 CLEAN_DIRS="${AGENT_CLEAN_DIRS:-/opt/testcenter/reports:/opt/testcenter/repos}"
 
 fail() {
@@ -98,13 +112,36 @@ rebuild_agent_directory() {
         fail "cannot copy the agent from $AGENT_TEMPLATE"
 }
 
+# Pull request agent: the cache belongs to the main agent and is mounted
+# read-only, so a pull request job cannot poison the databases later jobs
+# trust. A missing database is an error here, never a download (fail closed).
+prepare_readonly_cache() {
+    local name home_cache="${HOME:-/home/agent}/cache"
+    for name in "${REQUIRED_DATABASES[@]}"; do
+        [ -e "${CACHE_DIR}/${name}" ] ||
+            fail "scanner database ${CACHE_DIR}/${name} is missing in the read-only cache; run a scan on the main agent first (pull request jobs never download databases)"
+    done
+    # Package caches are written by builds: private and gone at the next start.
+    mkdir -p "${home_cache}/nuget" "${home_cache}/npm" "${home_cache}/dotnet" "${home_cache}/dependency-check" ||
+        fail "cannot create the package caches in ${home_cache}"
+    export NUGET_PACKAGES="${home_cache}/nuget" npm_config_cache="${home_cache}/npm" DOTNET_CLI_HOME="${home_cache}/dotnet"
+    # The Dependency-Check database is opened for writing, even without update.
+    cp -a "${CACHE_DIR}/dependency-check/." "${home_cache}/dependency-check/" ||
+        fail "cannot copy the Dependency-Check data"
+    export DC_EXTRA_ARGS="${DC_EXTRA_ARGS:-} --data ${home_cache}/dependency-check"
+}
+
 prepare_directories() {
     local name
-    for name in "${CACHE_SUBDIRS[@]}"; do
-        mkdir -p "${CACHE_DIR}/${name}" 2>/dev/null &&
-            [ -w "${CACHE_DIR}/${name}" ] ||
-            fail "cache directory ${CACHE_DIR}/${name} is not writable for uid $(id -u) (chown the host directory)"
-    done
+    if is_true "$CACHE_READONLY"; then
+        prepare_readonly_cache
+    else
+        for name in "${CACHE_SUBDIRS[@]}"; do
+            mkdir -p "${CACHE_DIR}/${name}" 2>/dev/null &&
+                [ -w "${CACHE_DIR}/${name}" ] ||
+                fail "cache directory ${CACHE_DIR}/${name} is not writable for uid $(id -u) (chown the host directory)"
+        done
+    fi
     rebuild_agent_directory
     mkdir -p "$WORK_DIR"
     # Every start begins with an empty workspace: no checkout or report of an

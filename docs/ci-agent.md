@@ -14,7 +14,7 @@ pipeline run with the testcenter, using the scanners as **local programs**
 | Two agents | `ci-agent` (pull request pool, `AZP_POOL`) and `ci-agent-main` (main and Renovate pool, `AZP_POOL_MAIN`), each with its own cache directory; see "Pull request and main agents" |
 | One job per start | `AZP_ONCE=true` by default; the restart policy starts the container again for the next job |
 | Network | own network `ci-agent-net`, not `devsecops-net`: no route to the registry, the reports server, the ZAP API or the databases of the other profiles |
-| Caches | host directory per agent (`AGENT_CACHE_HOST_DIR`, `AGENT_CACHE_HOST_DIR_MAIN`): Trivy and OSV databases, NVD data, NuGet, npm. The only state that survives a restart |
+| Caches | one host directory (`AGENT_CACHE_HOST_DIR_MAIN`), writable for `ci-agent-main` only and mounted **read-only** into `ci-agent`: Trivy and OSV databases, NVD data, NuGet, npm. The only state that survives a restart |
 | NVD key | not in the container environment (every job can read it); `start.sh` refuses to start if `NVD_API_KEY` is set. Main jobs hand it over in the secrets file of their scan step |
 | Token | `AZP_TOKEN` only from the environment; no process a pipeline step can read has it in its environment (see below) |
 
@@ -39,8 +39,8 @@ ci-agent`, or `tests/dotnet_smoke.sh` for a full check).
 3. Create the cache directory and give it to the agent user:
 
    ```bash
-   mkdir -p agent-cache agent-cache-main \
-     && sudo chown 1000:1000 agent-cache agent-cache-main   # AGENT_UID:AGENT_GID
+   mkdir -p agent-cache-main \
+     && sudo chown 1000:1000 agent-cache-main   # AGENT_UID:AGENT_GID
    ```
 
 4. Start (the values come from the environment, they are not stored in the repository):
@@ -94,11 +94,28 @@ A job can do anything its user can do while it runs, but must not change what a 
 runs. Therefore the agent program is root-owned and read-only, and everything writable is a
 tmpfs that is empty again after every container start (`restart: unless-stopped` starts the
 same container, but a fresh tmpfs). The only state that survives is the cache directory, and
-that is why pull request jobs and main jobs have separate agents, pools and caches:
+that is why pull request jobs and main jobs have separate agents and pools, and why the cache is
+writable for the main agent only:
 `ci-agent` (pool `AZP_POOL`) for pull request jobs, which run foreign code, and
 `ci-agent-main` (pool `AZP_POOL_MAIN`) for the main branch and Renovate, which hold the
 DefectDojo key and the Renovate token. Do not register both in one pool. Pull requests from
 forks do not run on either of them.
+
+#### Read-only scanner cache for pull request jobs
+
+A poisoned scanner database (Trivy, OSV, NVD) could turn later pull request gates green. The
+pull request agent therefore mounts the cache directory of the main agent **read-only**
+(`/cache:ro`) and runs with `AGENT_CACHE_READONLY=true`:
+
+- A job cannot write into the cache: `touch /cache/trivy/x` fails with "Read-only file system".
+- Pull request runs use frozen databases anyway (`--skip-db-update`, `--noupdate`, offline OSV).
+- If a database is missing in the cache (`trivy/db/trivy.db`, `xdg/osv-scanner`,
+  `dependency-check/odc.mv.db`), `agent/start.sh` stops with a clear message before the agent
+  registers (fail closed). It never downloads a database itself. Start `ci-agent-main` and run
+  one scan on it first; it fills the shared directory.
+- Package caches (NuGet, npm, .NET) of pull request jobs live in the home tmpfs and are gone at
+  the next start. The Dependency-Check data is copied there at every start (its database is
+  opened for writing), which counts against the memory limit of the container.
 
 ## Pipeline step
 

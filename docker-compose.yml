@@ -605,10 +605,14 @@ services:
       # One job per container start; the restart policy (docker-compose.local.yml
       # and .prod.yml) starts the next job with an empty workspace.
       AZP_ONCE: ${AZP_ONCE:-true}
+      # Fail closed on a missing database instead of downloading it.
+      AGENT_CACHE_READONLY: "true"
       # Deliberately no NVD_API_KEY: every job can read the environment of the
       # container. Main jobs hand it over in the secrets file of their scan step.
     volumes:
-      - ${AGENT_CACHE_HOST_DIR:-./agent-cache}:/cache
+      # The cache of the main agent, read-only: a pull request job must not be
+      # able to change the scanner databases that later gates rely on.
+      - ${AGENT_CACHE_HOST_DIR_MAIN:-./agent-cache-main}:/cache:ro
       # Central configuration (gates, trackers, scanner list), read-only.
       - ./config:/opt/testcenter/config:ro
     # Own network, not devsecops-net: pipeline steps must not reach the
@@ -628,8 +632,9 @@ services:
       - ci-agent
     environment:
       AZP_POOL: ${AZP_POOL_MAIN:-}
+      AGENT_CACHE_READONLY: "false"
     volumes:
-      - ${AGENT_CACHE_HOST_DIR_MAIN:-./agent-cache-main}:/cache
+      - ${AGENT_CACHE_HOST_DIR_MAIN:-./agent-cache-main}:/cache:rw
 
   # ============================================================================
   # Local Container Registry

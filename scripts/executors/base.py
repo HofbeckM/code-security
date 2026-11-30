@@ -13,6 +13,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from pathlib import Path
 
+from scripts.build_profile import BuildProfile
+
 # Temporary individual reports of the Trivy image scans (merged into the
 # Trivy report and deleted afterwards).
 TRIVY_IMAGE_SUBDIR = "trivy_images"
@@ -200,8 +202,14 @@ class Executor(ABC):
         host_url: str,
         token: str,
         timeout: int,
+        build_profile: BuildProfile | None = None,
     ) -> RunResult:
-        """Runs the SonarQube analysis of ``repo_path``."""
+        """
+        Runs the SonarQube analysis of ``repo_path``.
+
+        With a build profile the analysis observes the project's own build
+        (see scripts/build_profile.py).
+        """
 
     def trivy_image(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,

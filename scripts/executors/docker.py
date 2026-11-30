@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+from scripts.build_profile import BuildProfile
 from scripts.executors.base import (
     OSV_NO_PACKAGES_EXIT,
     TRIVY_IMAGE_SUBDIR,
@@ -265,7 +266,15 @@ class DockerExecutor(Executor):
         host_url: str,
         token: str,
         timeout: int,
+        build_profile: BuildProfile | None = None,
     ) -> RunResult:
+        if build_profile is not None:
+            message = (
+                "a build profile needs the project's toolchain; "
+                "use SCAN_EXECUTOR=native (CI agent image)"
+            )
+            logger.error("[sonarqube] %s", message)
+            return False, message
         # Run sonar-scanner-cli in the Docker network. The token travels in the
         # environment ("-e SONAR_TOKEN" without a value takes it from the
         # environment of this call), never in the argument list.

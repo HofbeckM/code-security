@@ -93,12 +93,17 @@ RUN fetch-verified \
     && unzip -q dotnet-sonarscanner.zip -d /opt/dotnet-sonarscanner \
     && rm dotnet-sonarscanner.zip
 
-# .NET SDK
-ARG DOTNET_SDK_VERSION=9.0.321
-ARG DOTNET_SDK_SHA256=67f2b75c347b0fda115fa6c0d72f6ba4e05b9e96824ccc5ce835879a3f053875
+# .NET SDK, 10 LTS (supported until 2028-11). It builds projects that target
+# net9.0 or older as well, so projects need not move to the new target version.
+# Microsoft publishes SHA512 checksums only; the value below is the "hash" of
+# dotnet-sdk-linux-x64.tar.gz in the official release metadata
+# (https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json,
+# release 10.0.15, SDK 10.0.404). fetch-verified accepts SHA256 or SHA512.
+ARG DOTNET_SDK_VERSION=10.0.404
+ARG DOTNET_SDK_SHA512=577d0eb17fec33d029104c5c63a1ab0accc3e28776274abef2218dbac5af18d2109b5406d26b31d76f5c245215e3ba0926a94c20246c672c41847c9e1eb1dc50
 RUN fetch-verified \
         "https://builds.dotnet.microsoft.com/dotnet/Sdk/${DOTNET_SDK_VERSION}/dotnet-sdk-${DOTNET_SDK_VERSION}-linux-x64.tar.gz" \
-        "${DOTNET_SDK_SHA256}" dotnet.tar.gz \
+        "${DOTNET_SDK_SHA512}" dotnet.tar.gz \
     && mkdir /opt/dotnet && tar -xzf dotnet.tar.gz -C /opt/dotnet \
     && rm dotnet.tar.gz
 

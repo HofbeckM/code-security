@@ -12,6 +12,11 @@ from typing import Any
 
 import yaml
 
+from scripts.build_profile import (
+    BuildProfile,
+    BuildProfileError,
+    parse_build_profile,
+)
 from utils.helpers import setup_logging
 
 logger = setup_logging("config-manager")
@@ -46,12 +51,13 @@ def _is_gate_key(key: str) -> bool:
 
 @dataclass
 class ProjectFile:
-    """Content of .codeanalytics.yml: project name and a build profile hint."""
+    """Content of .codeanalytics.yml: project name and build profile."""
 
     project: str = ""
-    # Placeholder: recorded in the results, not interpreted yet
-    build_profile: str = ""
+    build_profile: BuildProfile | None = None
     warnings: list[str] = field(default_factory=list)
+    # A broken build profile stops the run (fail closed), unlike other keys.
+    errors: list[str] = field(default_factory=list)
 
 
 def load_project_file(source: Path) -> ProjectFile:
@@ -77,7 +83,12 @@ def load_project_file(source: Path) -> ProjectFile:
         return result
     for key, value in data.items():
         key = str(key)
-        if key in PROJECT_FILE_KEYS:
+        if key == "build_profile":
+            try:
+                result.build_profile = parse_build_profile(value)
+            except BuildProfileError as exc:
+                result.errors.append(f"{PROJECT_FILE_NAME}: {exc}")
+        elif key in PROJECT_FILE_KEYS:
             if isinstance(value, str):
                 setattr(result, key, value.strip())
             else:
@@ -90,6 +101,17 @@ def load_project_file(source: Path) -> ProjectFile:
         else:
             result.warnings.append(f"{PROJECT_FILE_NAME}: unknown key '{key}' ignored")
     return result
+
+
+def _parse_repo_build_profile(key: str, repo_data: dict) -> BuildProfile | None:
+    """Build profile of a configured repository; a broken one is a config error."""
+    raw = repo_data.get("build_profile")
+    if raw is None:
+        return None
+    try:
+        return parse_build_profile(raw)
+    except BuildProfileError as exc:
+        raise ValueError(f"repository '{key}': {exc}") from exc
 
 
 @dataclass
@@ -145,6 +167,8 @@ class RepositoryConfig:  # pylint: disable=too-many-instance-attributes
     github_repository: str = ""
     # DefectDojo product name ("" = repository name)
     defectdojo_product: str = ""
+    # Build command observed by compiled analysis (None = plain scanner run)
+    build_profile: BuildProfile | None = None
 
     def __post_init__(self):
         if not self.faraday_workspace:
@@ -341,6 +365,7 @@ class ConfigManager:
                 trackers=list(repo_data.get("trackers") or []),
                 github_repository=repo_data.get("github_repository") or "",
                 defectdojo_product=repo_data.get("defectdojo_product") or "",
+                build_profile=_parse_repo_build_profile(key, repo_data),
             )
 
     def _parse_quality_gates(self) -> None:

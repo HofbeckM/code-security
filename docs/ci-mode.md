@@ -61,7 +61,9 @@ An optional `.codeanalytics.yml` in the root of the scanned repository:
 
 ```yaml
 project: my-app        # documentation only, ignored (warning if it differs from --project)
-build_profile: python  # placeholder, recorded in the result, not interpreted yet
+build_profile:         # optional, see build-profile.md
+  type: dotnet
+  command: [dotnet, build]
 ```
 
 Neither the project (it selects the gate, the tracker product and the SonarQube key) nor

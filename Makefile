@@ -197,9 +197,11 @@ test-cov: ## Runs tests with coverage
 
 # End-to-end tests (real scanner containers, throwaway DefectDojo on 127.0.0.1).
 # Needs a Docker daemon and network access for the images and scanner databases.
-# The tests start and remove their own containers and volumes; the final
-# "down" only repeats that for the compose project of the tests (no other
-# container, volume or network is touched).
+# The tests start and remove their own containers and volumes (the scanner
+# cache volumes "scanner-e2e-*" stay on purpose); a run first removes the
+# leftovers of an aborted one. The final "down" only repeats that for the
+# compose project of the tests (no other container, volume or network is
+# touched).
 E2E_COMPOSE = docker compose -p codeanalytics-e2e-dd -f tests/e2e/docker-compose.defectdojo.yml
 E2E_DUMMY_ENV = E2E_DD_DB_PASSWORD=- E2E_DD_SECRET_KEY=- E2E_DD_AES_KEY=- E2E_DD_ADMIN_PASSWORD=-
 

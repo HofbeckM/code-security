@@ -2,8 +2,10 @@
 
 Starts three throwaway containers under the names the Docker executor expects
 (``trivy_scanner``, ``osv_scanner``, ``gitleaks_scanner``) on a shared
-repos/reports folder pair and removes them afterwards. Refuses to run if
-containers of these names already exist. The vulnerability databases are
+repos/reports folder pair and removes them afterwards. Leftovers of an
+aborted run (marked with the label ``codeanalytics.e2e``) are removed first;
+the run refuses to start if containers of these names exist without the label
+(they belong to somebody else). The vulnerability databases are
 downloaded once into named volumes (``scanner-e2e-*``) and reused.
 
 The default images are the project's own hardened images, built from
@@ -77,6 +79,26 @@ def image_for(name: str) -> str:
     return tag
 
 
+OWN_LABEL = "codeanalytics.e2e"
+
+
+def _taken_by_others() -> list[str]:
+    """Names in use; removes the ones an aborted run of the tests left behind."""
+    others = []
+    for name in SCANNERS:
+        found = docker(
+            "inspect", "--format", f'{{{{index .Config.Labels "{OWN_LABEL}"}}}}',
+            name, check=False,
+        )  # fmt: skip
+        if found.returncode != 0:
+            continue
+        if found.stdout.strip() == "scanner":
+            docker("rm", "-f", name)
+        else:
+            others.append(name)
+    return others
+
+
 def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["docker", *args],
@@ -104,11 +126,7 @@ def scanner_workspace(root: Path) -> Iterator[SimpleNamespace]:
     repos.mkdir()
     reports.mkdir(mode=0o777)
     reports.chmod(0o777)
-    taken = [
-        name
-        for name in SCANNERS
-        if docker("inspect", name, check=False).returncode == 0
-    ]
+    taken = _taken_by_others()
     if taken:
         pytest.fail(f"containers already exist (stop them first): {taken}")
     try:
@@ -118,7 +136,8 @@ def scanner_workspace(root: Path) -> Iterator[SimpleNamespace]:
             volumes = ["-v", f"{cache[0]}:{cache[1]}"] if cache else []
             user = [] if UPSTREAM else ["--user", SCANNER_USER]
             docker(
-                "run", "-d", "--name", name, "--entrypoint", "tail", *user,
+                "run", "-d", "--name", name, "--label", f"{OWN_LABEL}=scanner",
+                "--entrypoint", "tail", *user,
                 "-v", f"{reports}:/reports", "-v", f"{repos}:/scan:ro",
                 *volumes, image_for(name), "-f", "/dev/null",
             )  # fmt: skip

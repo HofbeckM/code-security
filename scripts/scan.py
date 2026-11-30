@@ -57,6 +57,7 @@ from scripts import (
     process_guard,
     quality_gate,
     secret_inputs,
+    sonar_analysis,
 )
 from scripts.baseline_gate import BaselineRequest
 from scripts.config_manager import (
@@ -76,6 +77,7 @@ from scripts.scanners import (
     REPOS_DIR,
     SCANNER_MAP,
     SKIPPED_SCANNERS,
+    export_own_sonarqube_issues,
     export_sonarqube_issues,
     image_scan_policy,
     run_sonarqube_scan,
@@ -318,18 +320,37 @@ def _run_sonarqube_step(
     skip_sonarqube: bool,
     key_suffix: str = "",
 ) -> dict[str, bool]:
-    """Runs the SonarQube scan and/or export."""
+    """
+    Runs the SonarQube scan and/or export.
+
+    A key with a suffix (pull request head and base) is shared with other
+    runs: the export then reads only the analysis this run uploaded and fails
+    the step if it cannot show that. Without a scan of its own there is no such
+    analysis, so ``skip_sonarqube`` exports nothing for those keys.
+    """
     if skip_sonarqube:
+        if key_suffix:
+            logger.warning(
+                "SonarQube export skipped: no analysis of this run for the "
+                "shared project key of a pull request"
+            )
+            return {}
         # Export only, without a new scan
         logger.info("=== SonarQube Export (existing): %s ===", repo.name)
         export_sonarqube_issues(repo, report_dir, key_suffix)
         return {}
 
     logger.info("=== SonarQube Scan: %s ===", repo.name)
-    sq_ok = run_sonarqube_scan(repo, key_suffix)
-    if sq_ok:
-        logger.info("=== SonarQube Export: %s ===", repo.name)
-        export_sonarqube_issues(repo, report_dir, key_suffix)
+    try:
+        sq_ok = run_sonarqube_scan(repo, key_suffix)
+        if sq_ok:
+            logger.info("=== SonarQube Export: %s ===", repo.name)
+            if key_suffix:
+                sq_ok = export_own_sonarqube_issues(repo, report_dir, key_suffix)
+            else:
+                export_sonarqube_issues(repo, report_dir, key_suffix)
+    finally:
+        sonar_analysis.remove_work_dir(REPOS_DIR / repo.name)
     return {"sonarqube_scan": sq_ok}
 
 

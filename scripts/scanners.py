@@ -16,7 +16,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-from scripts import dependency_coverage
+from scripts import dependency_coverage, sonar_analysis
 from scripts.config_manager import RepositoryConfig
 from scripts.executors import TRIVY_IMAGE_SUBDIR, get_executor
 from scripts.findings import IMAGE_SUMMARY_KEY
@@ -604,6 +604,37 @@ def export_sonarqube_issues(
     except Exception:
         logger.exception("SonarQube export failed")
         return None
+
+
+def export_own_sonarqube_issues(
+    repo: RepositoryConfig, report_dir: Path, key_suffix: str
+) -> bool:
+    """
+    Exports the issues of this run's own analysis of a shared project key.
+
+    False (logged) if the analysis of this run cannot be shown to be the one
+    that was read: no ``report-task.txt``, a failed task, or another upload to
+    the same project before or after the export. Nothing is exported then.
+    """
+    project_key = sonar_project_key(repo, key_suffix)
+    task_file = sonar_analysis.find_report_task(REPOS_DIR / repo.name)
+    try:
+        if task_file is None:
+            raise sonar_analysis.SonarAnalysisError(
+                f"{sonar_analysis.REPORT_TASK} of the scanner not found"
+            )
+        # pylint: disable-next=import-outside-toplevel
+        from scripts.format_converter import export_own_sonarqube_findings
+
+        sq_dir = report_dir / "sonarqube"
+        sq_dir.mkdir(parents=True, exist_ok=True)
+        result = export_own_sonarqube_findings(project_key, sq_dir, task_file)
+    except sonar_analysis.SonarAnalysisError as exc:
+        logger.error("[sonarqube] %s: no result of this run is used", exc)
+        return False
+    if result:
+        logger.info("SonarQube Export: %s", result)
+    return True
 
 
 # Container scanners by scan type (SonarQube runs separately, see scan.py)

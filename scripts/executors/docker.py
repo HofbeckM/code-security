@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+from scripts import sonar_analysis
 from scripts.build_profile import BuildProfile
 from scripts.executors.base import (
     TRIVY_IMAGE_SUBDIR,
@@ -277,6 +278,10 @@ class DockerExecutor(Executor):
             )
             logger.error("[sonarqube] %s", message)
             return False, message
+        # The working files (report-task.txt names the task of the upload) go to
+        # a folder of the host, so that the export can tell this run's analysis
+        # from another one (scripts/sonar_analysis.py).
+        work_dir = sonar_analysis.prepare_work_dir(repo_path)
         # Run sonar-scanner-cli in the Docker network. The token travels in the
         # environment ("-e SONAR_TOKEN" without a value takes it from the
         # environment of this call), never in the argument list.
@@ -291,6 +296,8 @@ class DockerExecutor(Executor):
                 # Read-only source tree; the scanner's own working files go
                 # to a directory outside of it (see sonar.working.directory).
                 f"{host_path(repo_path)}:/usr/src:ro",
+                "-v",
+                f"{host_path(work_dir)}:/tmp/.scannerwork",
                 "-e",
                 "SONAR_TOKEN",
                 SONAR_SCANNER_IMAGE,

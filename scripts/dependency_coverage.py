@@ -13,6 +13,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts.manifest_content import lists_packages
+
 # Folders that never hold a project's own manifests.
 _SKIPPED_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__"})
 _MAX_NAMED = 5
@@ -171,13 +173,17 @@ def _is_scannable(name: str) -> bool:
 
 
 def scannable_manifests(root: Path) -> list[str]:
-    """Paths (relative to ``root``) of files that the scanners must find packages in."""
+    """
+    Paths (relative to ``root``) of files that the scanners must find packages in.
+
+    A file that lists no package is left out: finding nothing in it is correct.
+    """
     found: list[str] = []
     for folder, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in _SCAN_PRUNED_DIRS)
         found += [
             (Path(folder) / name).relative_to(root).as_posix()
             for name in sorted(files)
-            if _is_scannable(name)
+            if _is_scannable(name) and lists_packages(Path(folder) / name)
         ]
     return found

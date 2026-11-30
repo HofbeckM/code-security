@@ -288,8 +288,8 @@ CodeAnalytics can also run inside a pipeline on an already checked-out workspace
 cloning and without a long-running stack.
 
 - **CI modes.** `scan.py --ci` (main branch: scan, tracker sync, gate, SARIF) and
-  `scan.py --ci-pr` (pull request: scan, gate, SARIF, never writes to a tracker, always
-  offline). See [docs/ci-mode.md](docs/ci-mode.md).
+  `scan.py --ci-pr` (pull request: scan, gate, SARIF, never writes to a tracker, never
+  updates a scanner database). See [docs/ci-mode.md](docs/ci-mode.md).
 - **Baseline gate.** A pull request fails only for findings it introduces compared with its
   merge base, with a selectable gate policy. Finding identity does not depend on line
   numbers. See [docs/baseline-gate.md](docs/baseline-gate.md).

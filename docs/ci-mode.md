@@ -24,7 +24,13 @@ python scripts/scan.py --ci-pr --source . --project my-app --quality-gate strict
   accepted because the name becomes a directory name. A project that exists in
   `config/repositories.yaml` uses its gate and tracker settings. The project is never taken
   from the scanned repository (see "Project file").
-- `--scanner` and `--skip-sonarqube` work as in normal runs. A scanner that is named here
+- `--branch <name>` (`--ci` only): the branch the run stands on. Default: `BUILD_SOURCEBRANCH`
+  (Azure), then `GITHUB_REF`, then the branch of the checkout. A `--ci` run writes shared
+  state (tracker sync, SonarQube analysis under the project key), so it refuses to run (exit
+  code 1, nothing is scanned) unless this branch is the `branch` of the project in
+  `config/repositories.yaml` (without an entry: `global.default_branch`, `main`). An unknown
+  branch, a tag or a pull request ref is refused as well. Use `--ci-pr` for everything else.
+- `--scanner` (may be given more than once) and `--skip-sonarqube` work as in normal runs. A scanner that is named here
   but not enabled in `global.scanners` fails the run with exit code 1 (it is not skipped
   quietly, the gate would then judge a smaller scan). `--import-only` is refused: a
   run only evaluates its own reports.
@@ -49,8 +55,12 @@ python scripts/scan.py --ci-pr --source . --project my-app --quality-gate strict
 
 ## Offline databases in pull request runs
 
-A `--ci-pr` run never downloads or updates anything and sends no package names to a remote
-service, with or without `--baseline-ref`:
+A `--ci-pr` run never downloads or updates a scanner database and sends no package names to a
+remote service, with or without `--baseline-ref`. Trivy is also told not to check for
+new versions and not to send telemetry (`--skip-version-check --disable-telemetry`, in every
+Trivy call and as `TRIVY_*` variables in the images). A build profile is the exception: its
+build step contacts the package sources of the project (restore), see
+[build-profile.md](build-profile.md).
 
 | Scanner | Option in `--ci-pr` |
 |---|---|
@@ -94,7 +104,14 @@ A pipeline run must not see the results, files or credentials of another run.
   reported as a warning and only the central configuration applies. Not covered: inline
   markers in source files (e.g. `gitleaks:allow`). `--ci` keeps the files.
 - `--ci-pr`: SonarQube analyses are uploaded to `<key>-pr-head`, never to the project key of
-  the main branch (`<key>-pr-base` is added with the base comparison).
+  the main branch (`<key>-pr-base` is added with the base comparison). These keys are shared
+  by all pull requests of the project, so the export reads only the analysis of its own run:
+  the task id in the scanner's `report-task.txt` leads (`api/ce/task`) to the analysis id,
+  which must be the latest analysis of the project (`api/project_analyses/search`) before and
+  after the issues are read. Otherwise the SonarQube step fails (exit code 1) and no
+  SonarQube result is used. Runs of one project should still not overlap: see
+  [pipelines.md](pipelines.md) (Azure: exclusive lock on an environment; GitHub: `concurrency`).
+  `--skip-sonarqube` exports nothing for these keys, as there is no analysis of the run.
 - The `native` executor runs the programs in an empty working directory, so a `trivy.yaml`
   or `.trivyignore` in the current directory is not read.
 
@@ -189,3 +206,7 @@ the warning appears in the log and in the summary. OSV also leaves out files tha
 of the checkout or of any folder above `repos/` ignores; a Testcenter checkout that ignores
 `repos/` therefore needs the native executor to run from an installation outside such a folder
 (the agent image has none), otherwise the OSV scan fails with the message above.
+
+Only manifests that list at least one dependency count: an empty `requirements.txt`, a lock
+file without packages or a `go.mod` without `require` is not expected to yield a package and
+never fails a run. A file that cannot be parsed counts as listing packages.

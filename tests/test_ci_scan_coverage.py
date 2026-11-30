@@ -155,3 +155,20 @@ def test_a_clean_run_has_no_warning(env, capsys):
 
     assert not results["warnings"]
     assert "WARNING" not in capsys.readouterr().out
+
+
+def test_scanner_options_given_twice_add_up():
+    args = scan._build_parser().parse_args(
+        ["--ci-pr", "-s", "trivy", "-s", "osv", "gitleaks"]
+    )
+
+    assert args.scanner == ["trivy", "osv", "gitleaks"]
+
+
+def test_the_database_hint_names_only_scanners_that_use_databases(caplog):
+    with caplog.at_level("ERROR"):
+        scan._explain_frozen_failures({"trivy": False, "zap": False, "osv": True})
+
+    assert "frozen databases (trivy)" in caplog.text
+    assert "Failed (zap)" in caplog.text
+    assert "missing local database" in caplog.text

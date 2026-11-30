@@ -184,6 +184,17 @@ def _incident_location_of(file_path: str, package: str, version: str) -> str:
     return "|".join((_canonical_file(file_path), _norm_package(package), version))
 
 
+def _own_path_location(member: dict) -> str:
+    """The incident location a copy had before build output copies were merged."""
+    return "|".join(
+        (
+            member["_location_file"],
+            _norm_package(member["_package"]),
+            member["_version"],
+        )
+    )
+
+
 def _merge_group(members: list[dict]) -> dict:
     members = sorted(members, key=lambda m: CVE_TOOLS.index(m["_tool"]))
     tools = list(dict.fromkeys(m["_tool"] for m in members))
@@ -232,6 +243,13 @@ def _merge_group(members: list[dict]) -> dict:
     # a different lead ID (e.g. GHSA before the CVE was assigned).
     alias_keys = set(member_keys) | {
         sca_key("cve", advisory, location) for advisory in ids
+    }
+    # Tickets and accepted risks of the time before build output copies were
+    # merged are keyed by the real path of each copy.
+    alias_keys |= {
+        sca_key("cve", advisory, _own_path_location(m))
+        for m in members
+        for advisory in ids
     }
     alias_keys.discard(key)
 

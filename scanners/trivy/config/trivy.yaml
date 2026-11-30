@@ -14,22 +14,10 @@ ignore:
 
 # Scan options
 scan:
-  # Directories to skip (glob patterns relative to the scan root; "**/" matches
-  # at any depth)
-  skip-dirs:
-    - "**/.git"
-    - "**/node_modules"
-    - "**/__pycache__"
-    - "**/.venv"
-    - "**/venv"
-    - "**/env"
-    - "**/.mypy_cache"
-    - "**/.pytest_cache"
-    - "**/htmlcov"
-    - "**/reports"
-    - "**/dist"
-    - "**/build"
-    - "**/*.egg-info"
+  # Exclusions for the repository scan are not set here: this file is read by
+  # every subcommand, so they would also apply to ``trivy image``. They are
+  # passed on the command line of ``trivy fs`` (TRIVY_SKIP_DIRS in
+  # scripts/executors/base.py).
 
   # Container Image Scans
   image:

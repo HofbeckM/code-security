@@ -70,8 +70,10 @@ def run_fixture(dojo, workspace, monkeypatch, fixture_repo, tmp_path):
         (workspace.reports / project).mkdir(mode=0o777, exist_ok=True)
         (workspace.reports / project).chmod(0o777)
         fixture_repo.git("checkout", "-q", "main" if variant == BASE else variant)
+        # The variants stand in for successive states of the default branch.
+        branch = ["--branch", "main"] if mode == "--ci" else []
         args = scan._build_parser().parse_args(
-            [mode, "--source", str(fixture_repo.path), "-p", project, *options]
+            [mode, "--source", str(fixture_repo.path), "-p", project, *branch, *options]
         )
         code = scan._scan_ci_project(config, args)
         return {"code": code, "reports": workspace.reports / project}

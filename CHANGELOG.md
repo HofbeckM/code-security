@@ -32,17 +32,34 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - **Finding identity no longer contains the line number** (SonarQube, Gitleaks and the text
-  based tools; the key of the SCA scanners is unchanged). Existing tickets are found through
-  the old key and rewritten to the new one. One-time boundary: a finding whose line moved
+  based tools). The key of the SCA scanners is unchanged, except for copies of one manifest in
+  build output folders (see below). Existing tickets are found through the old key and
+  rewritten to the new one. One-time boundary: a finding whose line moved
   between the last scan with the old version and the first scan with the new one is created
   again and its old ticket is closed automatically. A rotated secret counts as a new finding.
 - Tickets of image findings are never closed by a run that did not scan images (image scan
   switched off, or an executor without image scans).
-- The Trivy `skip-dirs` setting now takes effect (`**/` patterns), so folders such as
-  `node_modules`, `.venv` and `build` are no longer scanned. Scan results can become smaller.
-- Pull request runs (`--ci-pr`) are always offline and need existing databases; image scans
-  are off unless `--image-scans` is given; a scanner that was asked for but is not enabled
-  fails the run instead of being skipped quietly.
+- The Trivy exclusions (`**/node_modules`, `**/.venv`, `**/build`, ...) now take effect for
+  the repository scan (`--skip-dirs` of `trivy fs`, list in `scripts/executors/base.py`), so
+  these folders are no longer scanned and results can become smaller. Image scans have no
+  exclusions: the Trivy configuration file no longer carries `skip-dirs`.
+- The same vulnerability in copies of one manifest in build output folders (`bin`, `obj`,
+  `publish`, `out`, `target`, `build`, `dist`) is one finding ("Also in: n more copies"). The
+  new key keeps the old keys of every copy as aliases, so tickets and accepted risks carry over.
+- Pull request runs (`--ci-pr`) never update a scanner database and need existing databases;
+  image scans are off unless `--image-scans` is given; a scanner that was asked for but is
+  not enabled fails the run instead of being skipped quietly. Trivy sends no version check
+  and no telemetry in any run.
+- The source is always scanned as a copy, never as a link. A scanner that reads no package
+  although the source holds manifests with dependencies fails the run (also in a normal
+  `make scan` run); manifests without dependencies are not expected to yield one.
+- `--ci` runs only on the configured default branch (`--branch`, `BUILD_SOURCEBRANCH` or
+  `GITHUB_REF`) and exits with code 1 elsewhere; the templates start the main job on that
+  branch only.
+- Pull request runs read only the SonarQube analysis of their own run (task id, latest
+  analysis checked before and after the export); the Azure example serializes them with an
+  environment lock, the GitHub template with a `concurrency` group.
+- `--scanner` given more than once adds up (earlier occurrences were dropped silently).
 - Scanner containers run as an unprivileged user (`SCANNER_UID`/`SCANNER_GID`) and the source
   is mounted read-only; report directories are created by the host user.
 - All base images and downloaded tools are pinned by digest or checksum.

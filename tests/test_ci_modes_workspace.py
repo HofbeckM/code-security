@@ -111,6 +111,12 @@ def test_pull_request_uploads_to_its_own_sonarqube_project(env, monkeypatch):
     monkeypatch.setattr(
         scan, "export_sonarqube_issues", lambda repo, rd, suffix="": keys.append(suffix)
     )
+    # pull requests export only the analysis of their own run
+    monkeypatch.setattr(
+        scan,
+        "export_own_sonarqube_issues",
+        lambda repo, rd, suffix: keys.append(suffix) or True,
+    )
     scan.scan_ci(env.repo, env.config, scan.CI_PR, checkout(env.tmp), RELAXED)
     env.config.global_config.scanners = ["trivy", "sonarqube"]
     keys.clear()

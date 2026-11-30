@@ -50,12 +50,14 @@ from scripts import (
     accepted_keys,
     baseline_gate,
     build_profile,
+    ci_branch,
     ci_workspace,
     dependency_coverage,
     git_providers,
     process_guard,
     quality_gate,
     secret_inputs,
+    sonar_analysis,
 )
 from scripts.baseline_gate import BaselineRequest
 from scripts.config_manager import (
@@ -75,6 +77,7 @@ from scripts.scanners import (
     REPOS_DIR,
     SCANNER_MAP,
     SKIPPED_SCANNERS,
+    export_own_sonarqube_issues,
     export_sonarqube_issues,
     image_scan_policy,
     run_sonarqube_scan,
@@ -317,18 +320,37 @@ def _run_sonarqube_step(
     skip_sonarqube: bool,
     key_suffix: str = "",
 ) -> dict[str, bool]:
-    """Runs the SonarQube scan and/or export."""
+    """
+    Runs the SonarQube scan and/or export.
+
+    A key with a suffix (pull request head and base) is shared with other
+    runs: the export then reads only the analysis this run uploaded and fails
+    the step if it cannot show that. Without a scan of its own there is no such
+    analysis, so ``skip_sonarqube`` exports nothing for those keys.
+    """
     if skip_sonarqube:
+        if key_suffix:
+            logger.warning(
+                "SonarQube export skipped: no analysis of this run for the "
+                "shared project key of a pull request"
+            )
+            return {}
         # Export only, without a new scan
         logger.info("=== SonarQube Export (existing): %s ===", repo.name)
         export_sonarqube_issues(repo, report_dir, key_suffix)
         return {}
 
     logger.info("=== SonarQube Scan: %s ===", repo.name)
-    sq_ok = run_sonarqube_scan(repo, key_suffix)
-    if sq_ok:
-        logger.info("=== SonarQube Export: %s ===", repo.name)
-        export_sonarqube_issues(repo, report_dir, key_suffix)
+    try:
+        sq_ok = run_sonarqube_scan(repo, key_suffix)
+        if sq_ok:
+            logger.info("=== SonarQube Export: %s ===", repo.name)
+            if key_suffix:
+                sq_ok = export_own_sonarqube_issues(repo, report_dir, key_suffix)
+            else:
+                export_sonarqube_issues(repo, report_dir, key_suffix)
+    finally:
+        sonar_analysis.remove_work_dir(REPOS_DIR / repo.name)
     return {"sonarqube_scan": sq_ok}
 
 
@@ -550,15 +572,25 @@ def _scan_and_collect(
     return scans
 
 
+_DATABASE_SCANNERS = ("trivy", "osv", "dependency_check")
+
+
 def _explain_frozen_failures(scans: dict[str, bool | None]) -> None:
     """Names the usual cause of a failed scan when databases are frozen."""
     failed = [name for name, ok in scans.items() if ok is False]
-    if failed:
+    needing_database = [name for name in failed if name in _DATABASE_SCANNERS]
+    if needing_database:
         logger.error(
             "Failed with frozen databases (%s): pull request runs never download "
-            "or update a database, so a missing local database ends the scan. "
-            "Prime the database cache with a main run (--ci) first.",
-            ", ".join(failed),
+            "or update a database, so a missing local database ends the scan "
+            "unless the log above names another cause. Prime the database cache "
+            "with a main run (--ci) first.",
+            ", ".join(needing_database),
+        )
+    others = [name for name in failed if name not in _DATABASE_SCANNERS]
+    if others:
+        logger.error(
+            "Failed (%s): the cause is named in the log above.", ", ".join(others)
         )
 
 
@@ -834,8 +866,9 @@ Examples:
         "-s",
         type=str,
         nargs="+",
+        action="extend",
         choices=list(SCANNERS),
-        help="Run only specific scanners",
+        help="Run only specific scanners (may be given more than once)",
     )
     parser.add_argument(
         "--skip-clone",
@@ -888,6 +921,13 @@ def _add_ci_arguments(parser: argparse.ArgumentParser) -> None:
         type=Path,
         default=None,
         help="Checkout to scan with --ci/--ci-pr (no clone)",
+    )
+    parser.add_argument(
+        "--branch",
+        default=None,
+        help="Branch the run stands on (--ci only; default: BUILD_SOURCEBRANCH or "
+        "GITHUB_REF, else the checkout). --ci refuses to run unless this is the "
+        "branch of the project's configuration",
     )
     parser.add_argument(
         "--quality-gate",
@@ -968,6 +1008,7 @@ def _ci_only_options(args: argparse.Namespace) -> list[str]:
     """Names of the options that only make sense in a CI mode and were given."""
     names = [
         "source",
+        "branch",
         "secrets_file",
         "accepted_keys_file",
         "image_scans",
@@ -1087,10 +1128,12 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
             project_file.project,
             name,
         )
-    repo = find_repo_config(config, name) or RepositoryConfig(
-        key=name.lower(), name=name
+    configured = find_repo_config(config, name)
+    repo = configured or RepositoryConfig(key=name.lower(), name=name)
+    on_branch = ci_branch.verify_default_branch(
+        args, repo, config, configured is not None
     )
-    gate = _ci_gate(config, repo, args)
+    gate = _ci_gate(config, repo, args) if on_branch else None
     if gate is None:
         return 1
     valid, profile = _select_build_profile(args, repo, project_file)

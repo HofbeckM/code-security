@@ -30,6 +30,8 @@ RUN sed -i 's|https://|http://|g' /etc/apk/repositories \
 # SCANNER_UID the container is started with.
 ENV TRIVY_CACHE_DIR=/cache/trivy \
     DOCKER_CONFIG=/scanner/.docker \
+    TRIVY_SKIP_VERSION_CHECK=true \
+    TRIVY_DISABLE_TELEMETRY=true \
     TRIVY_CONFIG=/scanner/config/trivy.yaml
 RUN mkdir -p /cache/trivy /scanner/config \
     && chmod 0777 /cache/trivy

@@ -37,7 +37,7 @@ def env_fixture(tmp_path, monkeypatch):
     return build_env(tmp_path, monkeypatch)
 
 
-# --- S2: nothing to scan is not a failure ---------------------------------
+# --- Nothing to scan is not a failure ---
 
 OSV_NO_PACKAGES = """#!/bin/sh
 exit 128
@@ -99,7 +99,7 @@ def test_a_real_failure_still_exits_1_next_to_skipped_scanners(env, monkeypatch)
     assert scan._ci_exit_code(results) == 1
 
 
-# --- S3: SonarQube key of pull requests -----------------------------------
+# --- SonarQube key of pull requests ---
 
 
 def test_pull_request_uploads_to_its_own_sonarqube_project(env, monkeypatch):
@@ -137,7 +137,7 @@ def test_sonarqube_project_key_has_a_suffix_for_pull_requests():
     assert scanners.sonar_project_key(repo, "-pr-head") == "my-app-pr-head"
 
 
-# --- S4: configuration files of the scanned repository --------------------
+# --- Configuration files of the scanned repository ---
 
 
 def checkout_with_configs(tmp_path) -> Path:
@@ -181,7 +181,7 @@ def test_main_run_keeps_the_scanner_configuration(env, monkeypatch):
     assert ".gitleaksignore" in seen["files"]
 
 
-# --- S7: --source with the Docker executor --------------------------------
+# --- --source with the Docker executor ---
 
 
 def test_docker_executor_gets_a_copy_of_the_checkout(env, monkeypatch):
@@ -211,7 +211,7 @@ def test_a_copy_of_an_earlier_run_is_replaced_but_other_directories_are_not(
     assert "second.py" in seen["files"]
 
 
-# --- S8: unknown gate -----------------------------------------------------
+# --- Unknown gate ---
 
 
 def test_unknown_quality_gate_name_exits_1(env, monkeypatch):
@@ -222,7 +222,7 @@ def test_unknown_quality_gate_name_exits_1(env, monkeypatch):
     assert not env.calls
 
 
-# --- S9: missing program closes nothing -----------------------------------
+# --- Missing program closes nothing ---
 
 
 def test_missing_native_program_is_not_complete_at_sync_level(
@@ -246,7 +246,7 @@ def test_missing_native_program_is_not_complete_at_sync_level(
     assert scan._ci_exit_code(results) == 1
 
 
-# --- the workspace of a run is removed afterwards -----------------
+# --- The workspace of a run is removed afterwards ---
 
 
 @pytest.mark.parametrize("mode", [scan.CI_PR, scan.CI_MAIN])

@@ -527,7 +527,7 @@ def test_a_selection_is_still_required(monkeypatch, capsys):
 
 
 # ==========================================================================
-# isolation of pipeline runs
+# Isolation of pipeline runs
 # ==========================================================================
 
 TWO_PROJECTS = CONFIG + """\
@@ -539,7 +539,7 @@ TWO_PROJECTS = CONFIG + """\
 
 
 def test_reports_of_a_pull_request_run_never_reach_a_main_run(env, monkeypatch):
-    """B1: gitleaks failed in the main run - the PR run's report must not count."""
+    """Gitleaks failed in the main run - the PR run's report must not count."""
     use_tracker(monkeypatch, env.calls)  # a PR run must not call it
     scan.scan_ci(env.repo, env.config, scan.CI_PR, checkout(env.tmp), RELAXED)
     assert not sync_calls(env.calls)
@@ -554,7 +554,7 @@ def test_reports_of_a_pull_request_run_never_reach_a_main_run(env, monkeypatch):
 
 
 def test_scanners_that_did_not_run_leave_no_report_behind(env, monkeypatch):
-    """B1: a scanner subset must not pick up reports of earlier runs."""
+    """A scanner subset must not pick up reports of earlier runs."""
     use_tracker(monkeypatch, env.calls)
     scan.scan_ci(env.repo, env.config, scan.CI_MAIN, checkout(env.tmp), RELAXED)
     env.calls.clear()
@@ -572,7 +572,7 @@ def test_scanners_that_did_not_run_leave_no_report_behind(env, monkeypatch):
 
 
 def test_partial_report_of_a_failed_scanner_does_not_count(env, monkeypatch):
-    """B1/S2: whatever a failed scanner left behind is not a complete result."""
+    """Whatever a failed scanner left behind is not a complete result."""
     use_tracker(monkeypatch, env.calls)
     ok_scan = env.fake_scanner("gitleaks")
 
@@ -593,7 +593,7 @@ def test_import_only_is_refused_in_ci_modes(env):
 
 
 def test_a_second_run_of_the_same_project_waits_and_then_fails(env, monkeypatch):
-    """B1: runs share repos/<name> and reports/<name> - they are serialized."""
+    """Runs share repos/<name> and reports/<name> - they are serialized."""
     forbid_tracker_writes(monkeypatch)
     monkeypatch.setattr(scan.ci_workspace, "LOCK_TIMEOUT", 0.3)
     scan.ensure_shared_dir(scan.REPORTS_DIR)
@@ -609,7 +609,7 @@ def test_a_second_run_of_the_same_project_waits_and_then_fails(env, monkeypatch)
 
 
 def test_project_file_cannot_select_another_project(tmp_path, monkeypatch):
-    """B2: 'project:' in the scanned repo must not pick the lenient gate."""
+    """A 'project:' key in the scanned repo must not pick the lenient gate."""
     forbid_tracker_writes(monkeypatch)
     config_path = tmp_path / "repositories.yaml"
     config_path.write_text(TWO_PROJECTS, encoding="utf-8")
@@ -643,7 +643,7 @@ def scan_writes_trivy():
 
 
 def test_write_credentials_are_gone_before_the_scanners_start(env, monkeypatch):
-    """S1: PR scanners (and their child processes) never inherit the write keys
+    """PR scanners (and their child processes) never inherit the write keys
     nor the NVD key (a pull request does not need it)."""
     forbid_tracker_writes(monkeypatch)
     for name in scan.ci_workspace.PR_REMOVED_SECRETS:

@@ -212,12 +212,12 @@ def test_docker_executor_keeps_unused_deps_available(monkeypatch):
 
 
 # --------------------------------------------------------------------------
-#
+# Native executor: suppressions, configuration isolation, empty scans
 # --------------------------------------------------------------------------
 
 
 def test_native_dependency_check_applies_the_container_suppressions(native_env):
-    """S5: the same suppression file as the container wrapper."""
+    """The same suppression file as the container wrapper."""
     report_dir, _bin, log = native_env
     scanners.run_dependency_check(make_repo(), report_dir)
     line = "\n".join(_logged(log))
@@ -256,7 +256,7 @@ exit 0
 def test_native_scanners_do_not_run_in_the_working_directory(
     native_env, monkeypatch, tmp_path
 ):
-    """S4: trivy.yaml/.trivyignore of the current directory must not be read."""
+    """The trivy.yaml/.trivyignore files of the current directory must not be read."""
     report_dir, bin_dir, _log = native_env
     cwd_log = tmp_path / "cwd.log"
     monkeypatch.setenv("STUB_CWD", str(cwd_log))
@@ -269,7 +269,7 @@ def test_native_scanners_do_not_run_in_the_working_directory(
 
 
 def test_native_osv_without_packages_is_a_skip_not_a_failure(native_env):
-    """S2: osv-scanner exits 128 with empty stdout if there is nothing to scan."""
+    """The osv-scanner exits 128 with empty stdout if there is nothing to scan."""
     report_dir, bin_dir, _log = native_env
     (bin_dir / "osv-scanner").write_text("#!/bin/sh\nexit 128\n", encoding="utf-8")
     scanners.SKIPPED_SCANNERS.clear()

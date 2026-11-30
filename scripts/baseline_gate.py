@@ -115,9 +115,6 @@ def _git(source: Path, *args: str) -> str:
         result = subprocess.run(
             ["git", "-C", str(source), "-c", "core.quotepath=false", *args],
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             check=False,
             timeout=120,
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
@@ -125,9 +122,11 @@ def _git(source: Path, *args: str) -> str:
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise BaselineError(f"git failed: {exc}") from exc
     if result.returncode != 0:
-        detail = (result.stderr.strip().splitlines() or ["unknown error"])[0]
+        stderr = result.stderr.decode("utf-8", errors="replace")
+        detail = (stderr.strip().splitlines() or ["unknown error"])[0]
         raise BaselineError(f"git {args[0]} failed: {detail}")
-    return result.stdout
+    # No newline translation: a lone CR must stay inside its line.
+    return result.stdout.decode("utf-8", errors="replace")
 
 
 def resolve_merge_base(source: Path, ref: str | None) -> str:
@@ -151,7 +150,8 @@ def _added_lines_of_diff(diff: str) -> dict[str, list[tuple[int, str]]]:
     path: str | None = None
     in_header = False
     old_left = new_left = line_no = 0
-    for raw in diff.splitlines():
+    # Git ends lines at LF only; str.splitlines() would also cut at CR, FF, U+2028...
+    for raw in diff.split("\n"):
         if old_left > 0 or new_left > 0:
             if raw.startswith("+") and new_left > 0:
                 if path is not None:
@@ -189,10 +189,13 @@ def _untracked_lines(source: Path) -> dict[str, list[tuple[int, str]]]:
         try:
             if not path.is_file() or path.stat().st_size > _MAX_UNTRACKED_BYTES:
                 continue
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = path.read_bytes().decode("utf-8", errors="replace")
         except OSError:
             continue
-        added[name] = list(enumerate(text.splitlines(), start=1))
+        lines = text.split("\n")
+        if lines[-1] == "":
+            lines.pop()
+        added[name] = list(enumerate(lines, start=1))
     return added
 
 

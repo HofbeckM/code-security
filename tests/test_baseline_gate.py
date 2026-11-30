@@ -290,7 +290,7 @@ def test_an_allow_marker_that_was_already_there_is_not_blamed_on_the_pr(env):
 def _commit_files(env, files: dict[str, str], base: str = "main") -> None:
     env.git.git("checkout", "-q", "-b", "pr", base)
     for name, text in files.items():
-        (env.git.path / name).write_text(text, encoding="utf-8")
+        (env.git.path / name).write_bytes(text.encode())
     env.git.git("add", "-A")
     env.git.git("commit", "-q", "-m", "test: change")
 
@@ -334,6 +334,45 @@ def test_a_removed_line_starting_with_dashes_does_not_shift_the_parser(env):
     )
 
     assert [(f["_file"], f["_line"]) for f in found] == [("extra.txt", 2)]
+
+
+SEPARATORS = ["\r", "\x0c", "\x0b", "\x1c", "\u2028", "\u2029", "\u0085"]
+
+
+@pytest.mark.parametrize("sep", SEPARATORS, ids=lambda s: f"U+{ord(s):04X}")
+def test_a_marker_behind_a_non_newline_separator_is_still_found(env, sep):
+    _commit_files(env, {"extra.py": f'T = "x"{sep}# gitleaks:allow\nOK = 1\n'})
+
+    found = baseline_gate.find_inline_allow_findings(
+        env.git.path, env.git.commit_of("main")
+    )
+
+    assert [(f["_file"], f["_line"]) for f in found] == [("extra.py", 1)]
+
+
+@pytest.mark.parametrize("sep", SEPARATORS, ids=lambda s: f"U+{ord(s):04X}")
+def test_a_separator_in_a_line_does_not_shift_the_following_lines(env, sep):
+    _commit_files(env, {"extra.py": f"A = 1{sep}B = 2\nC = 3  # nosec\n"})
+
+    found = baseline_gate.find_inline_allow_findings(
+        env.git.path, env.git.commit_of("main")
+    )
+
+    assert [(f["_file"], f["_line"]) for f in found] == [("extra.py", 2)]
+
+
+@pytest.mark.parametrize("sep", SEPARATORS, ids=lambda s: f"U+{ord(s):04X}")
+def test_a_marker_behind_a_separator_in_an_uncommitted_file_counts(env, sep):
+    env.git.checkout("main")
+    (env.git.path / "new_module.py").write_bytes(
+        f'T = "x"{sep}# nosec\nOK = 1\n'.encode()
+    )
+
+    found = baseline_gate.find_inline_allow_findings(
+        env.git.path, env.git.commit_of("main")
+    )
+
+    assert [(f["_file"], f["_line"]) for f in found] == [("new_module.py", 1)]
 
 
 def test_a_marker_in_an_uncommitted_file_counts(env):

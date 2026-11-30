@@ -271,7 +271,12 @@ class DefectDojoTracker(Tracker):
             status=item["status"],
             auto_closed=item["auto_closed"],
             title=finding.get("title") or "",
-            tools=_vuln_tools({"name": finding.get("title") or ""}),
+            tools=_vuln_tools(
+                {
+                    "name": finding.get("title") or "",
+                    "desc": finding.get("description") or "",
+                }
+            ),
             raw=finding,
         )
 

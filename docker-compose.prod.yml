@@ -73,6 +73,11 @@ services:
     restart: always
     mem_limit: 1g
 
+  # Builds and scans of a pipeline run (dotnet, node, scanners) need room.
+  ci-agent:
+    restart: always
+    mem_limit: 8g
+
   # No host port: reachable only through the reverse proxy in devsecops-net
   # (see deployment/proxy) or via "docker exec -i" (stdio).
   mcp-server:

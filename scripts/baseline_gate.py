@@ -22,17 +22,17 @@ The gate parameters never come from the scanned repository.
 """
 
 import argparse
-import contextlib
 import dataclasses
 import json
 import os
 import re
 import shutil
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 
 from scripts import ci_workspace, finding_identity
+from scripts.executors import Executor
 from scripts.findings import parse_reports
 from scripts.trackers.base import norm_severity
 from utils.helpers import setup_logging
@@ -460,78 +460,8 @@ def write_outputs(report_dir: Path, comparison: Comparison) -> list[Path]:
 # Frozen scanner databases
 # ==========================================================================
 
-
-def rewrite_command(cmd: list[str], frozen: bool) -> list[str]:
-    """
-    Adds the database options to a scanner command line.
-
-    OSV always works from a local copy of its database (``--offline-
-    vulnerabilities``) so that both sides see the same advisories; the head
-    side downloads it, the frozen base side must not. Trivy and
-    Dependency-Check skip their update only on the frozen side.
-    """
-    out = list(cmd)
-    osv_flags = ["--offline-vulnerabilities"]
-    if not frozen:
-        osv_flags.append("--download-offline-databases")
-    for index, token in enumerate(out):
-        name = Path(token).name
-        if (
-            name == "trivy"
-            and frozen
-            and out[index + 1 : index + 2]
-            in (
-                ["fs"],
-                ["image"],
-            )
-        ):
-            out.insert(index + 2, "--skip-db-update")
-            break
-        if name == "osv-scanner":
-            out[index + 1 : index + 1] = osv_flags
-            break
-        if "/osv-scanner " in token:  # sh -c "/osv-scanner --format json ..."
-            out[index] = token.replace(
-                "/osv-scanner ", "/osv-scanner " + " ".join(osv_flags) + " ", 1
-            )
-            break
-        if frozen and token == "/scanner/run-scan.sh" and out[:2] == ["docker", "exec"]:
-            out[2:2] = ["-e", "DC_NO_UPDATE=true"]
-            break
-        if frozen and name in ("dependency-check", "dependency-check.sh"):
-            if "--noupdate" not in out:
-                out.append("--noupdate")
-            break
-    return out
-
-
-def _wrapped(run: Callable, frozen: bool) -> Callable:
-    def run_with_databases(cmd, *args, **kwargs):
-        return run(rewrite_command(cmd, frozen), *args, **kwargs)
-
-    return run_with_databases
-
-
-@contextlib.contextmanager
-def scanner_databases(frozen: bool) -> Iterator[None]:
-    """
-    Scans inside this block use the database policy of the baseline gate.
-
-    The executors build their command lines themselves; this adds the
-    database options on the way to ``run_cmd`` without changing them.
-    """
-    # pylint: disable=import-outside-toplevel
-    from scripts.executors import docker, native
-
-    modules = (docker, native)
-    originals = [module.run_cmd for module in modules]
-    try:
-        for module, original in zip(modules, originals, strict=True):
-            module.run_cmd = _wrapped(original, frozen)
-        yield
-    finally:
-        for module, original in zip(modules, originals, strict=True):
-            module.run_cmd = original
+# The executors add the database options to their own command lines.
+scanner_databases = Executor.scanner_databases
 
 
 # ==========================================================================

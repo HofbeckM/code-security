@@ -39,8 +39,8 @@ The head scan may update the vulnerability databases, the base scan must not:
 | OSV-Scanner | `--offline-vulnerabilities --download-offline-databases` | `--offline-vulnerabilities` |
 
 So an advisory that appears between the two scans cannot be blamed on the pull request.
-The options are added to the command lines on their way to the executor
-(`baseline_gate.scanner_databases`); the executors are unchanged. The head scan has to
+The executors add the options to their own command lines
+(`Executor.scanner_databases`, used through `baseline_gate.scanner_databases`). The head scan has to
 finish first because the base scan reuses its databases.
 
 A tool that has no report on one side is **not compared** and a warning names it

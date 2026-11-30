@@ -40,6 +40,8 @@ A pipeline run must not see the results, files or credentials of another run.
 - `reports/<project>/` is emptied before the scans. After the scans the reports of every
   scanner that did not run successfully are removed again, so only a scanner that really
   ran counts as complete and a failed scanner never closes a ticket.
+- The link or copy `repos/<project>` is removed when the run ends, also after an error;
+  the reports (and `merged.sarif`) stay for the upload.
 - `--ci-pr`: the tracker write credentials (`DEFECTDOJO_API_KEY`, `FARADAY_PASSWORD`,
   `FARADAY_API_KEY`, `GITHUB_ISSUES_TOKEN`, `GITHUB_TOKEN`) are removed from the process
   environment before anything runs, so scanner and build programs do not inherit them.

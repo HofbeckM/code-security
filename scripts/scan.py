@@ -595,7 +595,10 @@ def scan_ci(
     ensure_shared_dir(REPORTS_DIR)
 
     try:
-        with ci_workspace.project_lock(REPORTS_DIR, repo.name):
+        with (
+            ci_workspace.project_lock(REPORTS_DIR, repo.name),
+            ci_workspace.staged_for_run(REPOS_DIR, repo.name),
+        ):
             results["scans"] = _run_ci_scans(
                 repo,
                 config,

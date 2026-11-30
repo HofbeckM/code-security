@@ -7,7 +7,10 @@ long-running scanner container (``docker``) or as a program found on ``PATH``
 (``native``). Every method returns ``(ok, output)`` like ``run_cmd``.
 """
 
+import contextlib
+import contextvars
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from pathlib import Path
 
 # Temporary individual reports of the Trivy image scans (merged into the
@@ -25,11 +28,42 @@ def trivy_report_args(severity: str, output: str) -> list[str]:
     return ["--severity", severity, "--format", "json", "--output", output]
 
 
-def trivy_fs_args(severity: str, output: str, target: str) -> list[str]:
+# Database policy of the scans running right now (see Executor.scanner_databases):
+# None = scanners handle their databases as usual, False = head side of a
+# baseline comparison, True = frozen base side.
+_DATABASES_FROZEN: contextvars.ContextVar[bool | None] = contextvars.ContextVar(
+    "scanner_databases_frozen", default=None
+)
+
+
+def trivy_db_args(frozen: bool | None) -> list[str]:
+    """Trivy option placed directly behind the subcommand (``fs``, ``image``)."""
+    return ["--skip-db-update"] if frozen else []
+
+
+def osv_db_args(frozen: bool | None) -> list[str]:
+    """
+    OSV options for a baseline comparison.
+
+    Both sides work from a local copy of the OSV database
+    (``--offline-vulnerabilities``) so that they see the same advisories; the
+    head side downloads it, the frozen base side must not.
+    """
+    if frozen is None:
+        return []
+    return ["--offline-vulnerabilities"] + (
+        [] if frozen else ["--download-offline-databases"]
+    )
+
+
+def trivy_fs_args(
+    severity: str, output: str, target: str, frozen: bool | None = None
+) -> list[str]:
     """Trivy filesystem scan arguments shared by all executors."""
     return [
         "trivy",
         "fs",
+        *trivy_db_args(frozen),
         "--insecure",
         *trivy_report_args(severity, output),
         "--skip-java-db-update",
@@ -88,6 +122,28 @@ class Executor(ABC):
 
     # Set by osv(): the last call found no package source to scan.
     osv_found_no_packages = False
+
+    @staticmethod
+    @contextlib.contextmanager
+    def scanner_databases(frozen: bool | None) -> Iterator[None]:
+        """
+        Scans inside this block use the database policy of the baseline gate.
+
+        Trivy and Dependency-Check skip their database update on the frozen
+        side (``frozen=True``), OSV works from a local database copy on both
+        sides. ``None`` leaves the databases alone. Applies to every executor
+        created inside the block.
+        """
+        token = _DATABASES_FROZEN.set(frozen)
+        try:
+            yield
+        finally:
+            _DATABASES_FROZEN.reset(token)
+
+    @property
+    def databases_frozen(self) -> bool | None:
+        """Database policy in effect (see ``scanner_databases``)."""
+        return _DATABASES_FROZEN.get()
 
     @abstractmethod
     def available(self, scanner: str) -> bool:

@@ -9,6 +9,7 @@ import pytest
 from scripts import scanners
 from scripts.executors import (
     DEFAULT_EXECUTOR,
+    Executor,
     ExecutorUnsupportedError,
     get_executor,
 )
@@ -16,6 +17,7 @@ from scripts.executors.docker import DockerExecutor
 from scripts.executors.native import NativeExecutor
 from tests.executor_recording import (
     REPO_NAME,
+    install_docker_fake,
     make_repo,
     prepare_workspace,
     run_all_docker_runners,
@@ -321,3 +323,110 @@ def test_native_osv_crash_is_not_a_skip(native_env):
     scanners.SKIPPED_SCANNERS.clear()
     assert scanners.run_osv(make_repo(), report_dir) is None
     assert not scanners.SKIPPED_SCANNERS
+
+
+# --------------------------------------------------------------------------
+# Database policy of the baseline gate (Executor.scanner_databases)
+# --------------------------------------------------------------------------
+
+
+def _docker_calls(tmp_path, monkeypatch, frozen):
+    """Commands of the container-backed runners under a database policy."""
+    monkeypatch.delenv("SCAN_EXECUTOR", raising=False)
+    report_dir = prepare_workspace(tmp_path / "ws", monkeypatch)
+    monkeypatch.setenv("TRIVY_IMAGE_SCAN", "false")
+    calls = install_docker_fake(monkeypatch, report_dir)
+    repo = make_repo()
+    with Executor.scanner_databases(frozen):
+        scanners.run_trivy(repo, report_dir)
+        scanners.run_osv(repo, report_dir)
+        scanners.run_dependency_check(repo, report_dir)
+    return [argv for argv, _timeout in calls if argv[0] == "docker" and "exec" in argv]
+
+
+def test_docker_frozen_databases(tmp_path, monkeypatch):
+    trivy, osv, dependency_check = _docker_calls(tmp_path, monkeypatch, True)
+
+    assert trivy[3:6] == ["trivy", "fs", "--skip-db-update"]
+    assert "/osv-scanner --offline-vulnerabilities --format" in osv[-1]
+    assert "download" not in osv[-1]
+    assert dependency_check[:5] == [
+        "docker",
+        "exec",
+        "-e",
+        "DC_NO_UPDATE=true",
+        "dependency_check_scanner",
+    ]
+
+
+def test_docker_head_side_downloads_the_osv_database(tmp_path, monkeypatch):
+    trivy, osv, dependency_check = _docker_calls(tmp_path, monkeypatch, False)
+
+    assert "--skip-db-update" not in trivy
+    assert "/osv-scanner --offline-vulnerabilities --download-offline-databases " in (
+        osv[-1]
+    )
+    assert "DC_NO_UPDATE=true" not in dependency_check
+
+
+def test_docker_without_policy_keeps_the_commands(tmp_path, monkeypatch):
+    trivy, osv, dependency_check = _docker_calls(tmp_path, monkeypatch, None)
+
+    assert "--skip-db-update" not in trivy
+    assert "offline" not in osv[-1]
+    assert "DC_NO_UPDATE=true" not in dependency_check
+
+
+def test_native_frozen_databases(native_env, monkeypatch):
+    report_dir, _bin, log = native_env
+    monkeypatch.setenv("NVD_API_KEY", "synthetic-nvd-key")
+    repo = make_repo()
+    with Executor.scanner_databases(True):
+        scanners.run_trivy(repo, report_dir)
+        scanners.run_osv(repo, report_dir)
+        scanners.run_dependency_check(repo, report_dir)
+    trivy, osv, dependency_check = _logged(log)
+
+    assert " fs --skip-db-update " in trivy
+    assert " --offline-vulnerabilities --format " in osv
+    assert "download" not in osv
+    assert dependency_check.endswith(" --noupdate")
+
+
+def test_native_head_side_downloads_the_osv_database(native_env):
+    report_dir, _bin, log = native_env
+    with Executor.scanner_databases(False):
+        scanners.run_osv(make_repo(), report_dir)
+
+    (osv,) = _logged(log)
+    assert " --offline-vulnerabilities --download-offline-databases --format " in osv
+
+
+def test_native_frozen_dependency_check_has_one_noupdate(native_env, monkeypatch):
+    report_dir, _bin, log = native_env
+    monkeypatch.setenv("NVD_API_KEY", "synthetic-nvd-key")
+    monkeypatch.setenv("DC_NO_UPDATE", "true")
+    with Executor.scanner_databases(True):
+        scanners.run_dependency_check(make_repo(), report_dir)
+
+    (line,) = _logged(log)
+    assert line.count("--noupdate") == 1
+
+
+def test_the_database_policy_ends_with_the_block():
+    with Executor.scanner_databases(True):
+        assert DockerExecutor().databases_frozen is True
+        assert NativeExecutor().databases_frozen is True
+    assert DockerExecutor().databases_frozen is None
+
+
+def test_docker_frozen_image_scan_skips_the_database_update(monkeypatch):
+    seen: list[list[str]] = []
+    monkeypatch.setattr(
+        "scripts.executors.docker.run_cmd",
+        lambda cmd, *_args, **_kwargs: seen.append(cmd) or (True, ""),
+    )
+    with Executor.scanner_databases(True):
+        DockerExecutor().trivy_image(REPO_NAME, "img:1", 0, "HIGH", 120)
+
+    assert seen[0][3:6] == ["trivy", "image", "--skip-db-update"]

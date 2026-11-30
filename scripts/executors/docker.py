@@ -9,7 +9,9 @@ from scripts.executors.base import (
     Executor,
     RunResult,
     gitleaks_args,
+    osv_db_args,
     sonar_source_args,
+    trivy_db_args,
     trivy_fs_args,
     trivy_report_args,
 )
@@ -86,6 +88,7 @@ class DockerExecutor(Executor):
                     severity,
                     f"/reports/{repo_name}/trivy/{report_name}",
                     f"/scan/{repo_name}",
+                    self.databases_frozen,
                 ),
             ],
             f"trivy-{repo_name}",
@@ -107,6 +110,7 @@ class DockerExecutor(Executor):
                 SCANNER_CONTAINERS["trivy"],
                 "trivy",
                 "image",
+                *trivy_db_args(self.databases_frozen),
                 "--insecure",
                 # First the registry (current state of the tag), then the local
                 # Docker daemon (e.g. locally built or already pulled images).
@@ -155,7 +159,13 @@ class DockerExecutor(Executor):
                 SCANNER_CONTAINERS["osv"],
                 "sh",
                 "-c",
-                f"/osv-scanner --format json --recursive /scan/{repo_name} 2>/dev/null",
+                " ".join(
+                    [
+                        "/osv-scanner",
+                        *osv_db_args(self.databases_frozen),
+                        f"--format json --recursive /scan/{repo_name} 2>/dev/null",
+                    ]
+                ),
             ],
             f"osv-{repo_name}",
             timeout=300,
@@ -185,6 +195,7 @@ class DockerExecutor(Executor):
             [
                 "docker",
                 "exec",
+                *(["-e", "DC_NO_UPDATE=true"] if self.databases_frozen else []),
                 container,
                 "/scanner/run-scan.sh",
                 repo_name,

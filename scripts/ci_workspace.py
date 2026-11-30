@@ -9,7 +9,8 @@ A pipeline run must never see results, files or credentials of another run:
   scanners that did not succeed are removed afterwards, so that only a
   scanner that really ran counts as complete;
 - the checkout is made visible to the scanners as ``repos/<project>``
-  (a link, or a copy for Docker containers and for pull requests);
+  (a link, or a copy for Docker containers and for pull requests) and is
+  removed again after the run, whatever its outcome (the reports stay);
 - in pull request runs the write credentials of the ticket trackers are
   removed from the process environment and the scanner configuration files of
   the scanned repository are not copied.
@@ -278,3 +279,12 @@ def unstage(repos_dir: Path, project: str) -> None:
     elif target.is_dir() and marker.exists():
         shutil.rmtree(target, ignore_errors=True)
     marker.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def staged_for_run(repos_dir: Path, project: str) -> Iterator[None]:
+    """Removes the link or copy of the checkout when the run ends (or fails)."""
+    try:
+        yield
+    finally:
+        unstage(repos_dir, project)

@@ -10,10 +10,12 @@
 - **Read-only source tree.** The scanner containers mount `repos/` read-only (`./repos:/scan:ro`);
   the SonarScanner container gets the checkout with `:ro` and writes its working files to
   `/tmp/.scannerwork` (`-Dsonar.working.directory`).
-- **Unprivileged scanners.** The trivy, osv-scanner and gitleaks containers run as
-  `SCANNER_UID:SCANNER_GID` (default `1000:1000`, set both to the owner of `reports/`, i.e.
-  `id -u` / `id -g` of the deploy user). The Dependency-Check and ZAP images keep their own
-  non-root user (UID 1000).
+- **Unprivileged scanners.** The trivy, osv-scanner, gitleaks, dependency-check and zap
+  containers run as `SCANNER_UID:SCANNER_GID` (default `1000:1000`, set both to the owner of
+  `reports/`, i.e. `id -u` / `id -g` of the deploy user). The writable places of the images
+  (Trivy cache `/cache/trivy`, OSV cache `/cache/osv-scanner`, the Dependency-Check data
+  directory and ZAP's home `/zap/home`) are world-writable inside the image, so any UID works;
+  ZAP is started with `-dir /zap/home` for that reason.
 - **Report directories are created on the host.** Before a scanner runs, the executor creates
   `reports/<project>/<scanner>/` as the host user with mode `0777`. No `docker exec -u 0` is
   needed any more, and the files written by the containers can be removed by the next run
@@ -33,6 +35,10 @@
 - The trivy cache moved to the volume `trivy_cache_scanner` (mounted at `/cache/trivy`, writable
   for any `SCANNER_UID`). The old `trivy_cache` volume is not used any more and is not removed
   automatically; the vulnerability database is downloaded again on the first run.
+- The OSV database lives in the volume `osv_cache_scanner` (`/cache/osv-scanner`), the
+  Dependency-Check data in `dependency_check_data`. A volume that an earlier run filled as
+  another user keeps its owner: with a changed `SCANNER_UID` remove that volume once (or
+  `chown` its content), the databases are downloaded again.
 - Registry credentials for image scans are mounted at `/scanner/.docker` (`DOCKER_CONFIG`).
 - `DOCKER_GID` must be the group id of the Docker socket (`getent group docker`), otherwise
   Trivy image scans cannot reach the daemon.

@@ -222,7 +222,7 @@ def test_the_same_secret_without_a_marker_is_found_by_gitleaks(gate):
     assert outcome["code"] == 2
     rows = outcome["data"]["new"]
     assert [row["tool"] for row in rows] == ["gitleaks"]
-    assert rows[0]["file"].endswith("/app/extra.py")  # gitleaks reports container paths
+    assert rows[0]["file"] == "app/extra.py"  # repo-relative, not the container path
     assert secret_value() not in json.dumps(outcome["data"])
 
 

@@ -572,6 +572,25 @@ def _entropy_of(item: dict) -> float | None:
         return None
 
 
+_NATIVE_REPOS_DIR = Path(__file__).resolve().parent.parent / "repos"
+
+
+def _gitleaks_repo_relative(path: str) -> str:
+    """Repo-relative file of a Gitleaks finding.
+
+    Gitleaks reports the scanned path as given: ``/scan/<project>/<file>`` in
+    the scanner container, ``<repos dir>/<project>/<file>`` for the native
+    executor. The identity of a finding must not depend on the executor or on
+    the project folder, so only the part inside the repository is kept.
+    """
+    text = str(path)
+    docker_style = re.match(r"^/?scan/[^/]+/(.+)$", text)
+    if docker_style:
+        return docker_style.group(1)
+    native_style = re.match(rf"^{re.escape(str(_NATIVE_REPOS_DIR))}/[^/]+/(.+)$", text)
+    return native_style.group(1) if native_style else text
+
+
 def parse_gitleaks_findings(report_path: Path) -> list[dict]:
     """Parses a Gitleaks JSON report."""
     with open(report_path, encoding="utf-8") as f:
@@ -583,7 +602,8 @@ def parse_gitleaks_findings(report_path: Path) -> list[dict]:
     findings = []
     for item in data:
         rule_id = item.get("RuleID", "secret")
-        file_path = item.get("File", "unknown")
+        reported_path = item.get("File", "unknown")
+        file_path = _gitleaks_repo_relative(reported_path)
         line = item.get("StartLine", 0)
         fingerprint = item.get("Fingerprint", "")
 
@@ -598,7 +618,11 @@ def parse_gitleaks_findings(report_path: Path) -> list[dict]:
             _entropy_of(item),
             redact_secret(item),
         )
-        legacy = legacy_key("gitleaks", fingerprint or rule_id, file_path, line)
+        legacy = legacy_key("gitleaks", fingerprint or rule_id, reported_path, line)
+        # Keys of tickets created while the container path was part of the key
+        path_alias = gitleaks_key(
+            rule_id, reported_path, _entropy_of(item), redact_secret(item)
+        )
 
         desc_parts = [
             "**Tool:** Gitleaks",
@@ -620,7 +644,7 @@ def parse_gitleaks_findings(report_path: Path) -> list[dict]:
                 "external_id": fingerprint or f"gitleaks-{rule_id}-{line}",
                 "_rule": rule_id,
                 "_dedup_key": dedup,
-                "_alias_keys": alias_list(dedup, legacy),
+                "_alias_keys": alias_list(dedup, legacy, path_alias),
                 "_tool": "gitleaks",
                 "_file": file_path,
                 "_line": int(line or 0),

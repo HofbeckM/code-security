@@ -20,13 +20,13 @@ import subprocess
 
 import pytest
 
-from scripts import accepted_keys, scan, scanners
+from scripts import accepted_keys, scan
 from scripts import findings as findings_module
-from scripts.config_manager import ConfigManager
 from scripts.trackers.defectdojo import TAG_AUTO_CLOSED, TAG_REOPENED
 from tests.e2e.defectdojo import defectdojo_instance
 from tests.e2e.scanner_containers import docker, scanner_workspace
 from tests.fixtures.fixture_repo import BASE, FIXED, REGRESSED
+from tests.scan_support import prepare_docker_scan
 
 pytestmark = pytest.mark.e2e
 
@@ -54,23 +54,15 @@ def workspace_fixture(tmp_path_factory):
 @pytest.fixture(name="run")
 def run_fixture(dojo, workspace, monkeypatch, fixture_repo, tmp_path):
     """Runs ``--ci`` or ``--ci-pr`` for a variant of the fixture repository."""
-    config_path = tmp_path / "repositories.yaml"
-    config_path.write_text(CONFIG, encoding="utf-8")
-    config = ConfigManager(config_path)
-    for module in (scan, scanners):
-        monkeypatch.setattr(module, "REPORTS_DIR", workspace.reports)
-        monkeypatch.setattr(module, "REPOS_DIR", workspace.repos)
-    monkeypatch.setenv("SCAN_EXECUTOR", "docker")
-    monkeypatch.setenv("TRIVY_IMAGE_SCAN", "false")
+    config = prepare_docker_scan(monkeypatch, tmp_path, CONFIG, workspace)
     monkeypatch.setenv("DEFECTDOJO_URL", dojo.url)
-    monkeypatch.delenv("HOST_PROJECT_ROOT", raising=False)
     monkeypatch.delenv("DEFECTDOJO_API_KEY", raising=False)
     monkeypatch.delenv("DEFECTDOJO_READ_API_KEY", raising=False)
 
-    def _run(
-        project: str, variant: str, mode: str = "--ci", *options: str, **keys: str
-    ) -> dict:
-        """``keys``: the DefectDojo keys of this run (none are set otherwise)."""
+    def _run(project: str, variant: str, *mode_and_options: str, **keys: str) -> dict:
+        """Mode (default ``--ci``) and options; ``keys``: the DefectDojo keys of
+        this run (none are set otherwise)."""
+        mode, *options = mode_and_options or ("--ci",)
         for name in ("DEFECTDOJO_API_KEY", "DEFECTDOJO_READ_API_KEY"):
             monkeypatch.delenv(name, raising=False)
         for name, value in keys.items():

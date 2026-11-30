@@ -17,12 +17,17 @@ import pytest
 
 from scripts import baseline_gate, ci_workspace, scan
 from scripts.baseline_gate import BaselineRequest, Comparison, Side
-from scripts.config_manager import ConfigManager, QualityGateConfig
+from scripts.config_manager import QualityGateConfig
 from tests.fixtures.fixture_repo import (
     DEPENDENCY_FILE,
     LINE_SHIFT,
     NEW_VULN_DEP,
     SECRET_FILE,
+)
+from tests.scan_support import (
+    clear_tracker_environment,
+    load_config,
+    redirect_scan_directories,
 )
 
 CONFIG = """\
@@ -66,24 +71,14 @@ def write_report(report_dir: Path, tool: str, data) -> None:
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    for name in (
-        "DEFECTDOJO_URL",
-        "DEFECTDOJO_API_KEY",
-        "DEFECTDOJO_READ_API_KEY",
-        "SARIF_EXCLUDED_TOOLS",
-        "MCP_EXCLUDED_TOOLS",
-    ):
-        monkeypatch.delenv(name, raising=False)
+    clear_tracker_environment(monkeypatch)
 
 
 @pytest.fixture(name="env")
 def env_fixture(tmp_path, monkeypatch, fixture_repo):
     """Config, directories and fake scanners that read the staged source."""
-    config_path = tmp_path / "repositories.yaml"
-    config_path.write_text(CONFIG, encoding="utf-8")
-    config = ConfigManager(config_path)
-    monkeypatch.setattr(scan, "REPORTS_DIR", tmp_path / "reports")
-    monkeypatch.setattr(scan, "REPOS_DIR", tmp_path / "repos")
+    config = load_config(tmp_path, CONFIG)
+    redirect_scan_directories(monkeypatch, tmp_path / "reports", tmp_path / "repos")
     calls: list = []
 
     def fake_trivy(repo, report_dir):

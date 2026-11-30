@@ -100,8 +100,8 @@ def test_the_templates_exist_and_parse():
         assert isinstance(load(path), dict), path
 
 
-@pytest.mark.parametrize("name,mode,steps", AZURE, ids=[a[0] for a in AZURE])
-def test_azure_scan_step_has_no_secret_in_its_environment(name, mode, steps):
+@pytest.mark.parametrize("name,_mode,steps", AZURE, ids=[a[0] for a in AZURE])
+def test_azure_scan_step_has_no_secret_in_its_environment(name, _mode, steps):
     scans = scan_steps(steps)
     assert len(scans) == 1, name
     scan = scans[0]
@@ -112,15 +112,17 @@ def test_azure_scan_step_has_no_secret_in_its_environment(name, mode, steps):
     assert set(scan.get("env", {})) <= {"DEFECTDOJO_URL"}
 
 
-@pytest.mark.parametrize("name,mode,steps", AZURE, ids=[a[0] for a in AZURE])
-def test_azure_secrets_are_written_to_a_private_file_before_the_scan(name, mode, steps):
+@pytest.mark.parametrize("_name,_mode,steps", AZURE, ids=[a[0] for a in AZURE])
+def test_azure_secrets_are_written_to_a_private_file_before_the_scan(
+    _name, _mode, steps
+):
     handover = [s for s in steps if "umask 077" in str(s.get("script", ""))]
     assert len(handover) == 1
     assert steps.index(handover[0]) < steps.index(scan_steps(steps)[0])
 
 
-@pytest.mark.parametrize("name,mode,steps", AZURE, ids=[a[0] for a in AZURE])
-def test_azure_pull_request_job_has_no_defectdojo_or_nvd_key(name, mode, steps):
+@pytest.mark.parametrize("_name,mode,steps", AZURE, ids=[a[0] for a in AZURE])
+def test_azure_pull_request_job_has_no_defectdojo_or_nvd_key(_name, mode, steps):
     text = json.dumps(steps)
     if mode == "pr":
         assert not TRACKER_OR_NVD.search(text)
@@ -130,16 +132,16 @@ def test_azure_pull_request_job_has_no_defectdojo_or_nvd_key(name, mode, steps):
         assert "DefectDojoApiKey" in text and "--ci " in text
 
 
-@pytest.mark.parametrize("name,mode,steps", AZURE, ids=[a[0] for a in AZURE])
-def test_azure_checkout_keeps_no_credentials_and_the_full_history(name, mode, steps):
+@pytest.mark.parametrize("_name,_mode,steps", AZURE, ids=[a[0] for a in AZURE])
+def test_azure_checkout_keeps_no_credentials_and_the_full_history(_name, _mode, steps):
     checkouts = [s for s in steps if "checkout" in s]
     assert len(checkouts) == 1 and checkouts[0]["checkout"] == "self"
     assert checkouts[0]["persistCredentials"] is False
     assert checkouts[0]["fetchDepth"] == 0
 
 
-@pytest.mark.parametrize("name,mode,steps", AZURE, ids=[a[0] for a in AZURE])
-def test_azure_results_are_published_even_when_the_gate_is_red(name, mode, steps):
+@pytest.mark.parametrize("_name,mode,steps", AZURE, ids=[a[0] for a in AZURE])
+def test_azure_results_are_published_even_when_the_gate_is_red(_name, mode, steps):
     sarif = [s for s in steps if s.get("inputs", {}).get("ArtifactName")]
     assert [s["inputs"]["ArtifactName"] for s in sarif] == ["CodeAnalysisLogs"]
     assert sarif[0]["condition"] == "always()"

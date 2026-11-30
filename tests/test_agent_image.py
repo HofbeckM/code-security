@@ -8,21 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from tests.compose_support import compose_block
+
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = (ROOT / "agent" / "Dockerfile").read_text(encoding="utf-8")
 FETCH = ROOT / "agent" / "fetch-verified.sh"
 SHA256 = re.compile(
     r"^([0-9a-f]{64}|[0-9a-f]{128})$"
 )  # SHA256, or SHA512 where the vendor publishes only that
-
-
-def _compose_block(name: str) -> str:
-    text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    match = re.search(
-        rf"^  {re.escape(name)}:\n(.*?)(?=^  \S|^\S)", text, re.MULTILINE | re.DOTALL
-    )
-    assert match, name
-    return match.group(1)
 
 
 # --------------------------------------------------------------------------
@@ -122,7 +115,7 @@ def test_the_image_has_no_docker_client():
 
 
 def test_the_compose_service_is_unprivileged_and_has_no_socket():
-    block = _compose_block("ci-agent")
+    block = compose_block("ci-agent")
 
     assert "docker.sock" not in block
     assert "privileged: true" not in block
@@ -137,7 +130,7 @@ def test_the_compose_service_is_unprivileged_and_has_no_socket():
 
 
 def test_the_token_is_only_taken_from_the_environment():
-    block = _compose_block("ci-agent")
+    block = compose_block("ci-agent")
 
     assert "AZP_TOKEN: ${AZP_TOKEN:-}" in block
     assert "env_file" not in block

@@ -11,6 +11,7 @@ import dotenv
 import pytest
 
 from scripts import ci_workspace, process_utils
+from scripts.executors.base import DC_ONLINE_ANALYZER_ARGS
 from scripts.executors.docker import DockerExecutor
 from scripts.executors.native import NativeExecutor
 from tests.compose_support import compose_block
@@ -245,7 +246,9 @@ exit 1
 """
 
 
-def run_dc_wrapper(tmp_path: Path, mktemp: str | None):
+def run_dc_wrapper(
+    tmp_path: Path, mktemp: str | None, extra_env: dict[str, str] | None = None
+):
     """Runs the wrapper with a stub scanner; returns (result, stub log path)."""
     stub = tmp_path / "dependency-check.sh"
     stub.write_text(DC_STUB, encoding="utf-8")
@@ -274,6 +277,7 @@ def run_dc_wrapper(tmp_path: Path, mktemp: str | None):
         "STUB_COPY": str(tmp_path / "copy"),
         "STUB_MODE": str(tmp_path / "mode"),
         "STUB_PATH": str(tmp_path / "path"),
+        **(extra_env or {}),
     }
     return subprocess.run(
         ["sh", str(wrapper), "demo", "report.json"],
@@ -296,6 +300,34 @@ def test_dependency_check_wrapper_keeps_the_nvd_key_out_of_argv_and_log(
     assert f"nvd.api.key={NVD_KEY}" in (tmp_path / "copy").read_text(encoding="utf-8")
     assert (tmp_path / "mode").read_text(encoding="utf-8").strip() == "600"
     assert not Path((tmp_path / "path").read_text(encoding="utf-8").strip()).exists()
+
+
+def test_dependency_check_wrapper_offline_switches_off_the_online_analyzers(tmp_path):
+    result = run_dc_wrapper(tmp_path, None, {"DC_OFFLINE": "true"})
+
+    assert result.returncode == 0, result.stderr
+    (args_line,) = [x for x in result.stdout.splitlines() if x.startswith("ARGS:")]
+    assert args_line.split().count("--noupdate") == 1
+    for flag in DC_ONLINE_ANALYZER_ARGS:
+        assert flag in args_line.split()
+
+
+def test_dependency_check_wrapper_offline_and_no_update_give_one_noupdate(tmp_path):
+    result = run_dc_wrapper(
+        tmp_path, None, {"DC_OFFLINE": "true", "DC_NO_UPDATE": "true"}
+    )
+
+    (args_line,) = [x for x in result.stdout.splitlines() if x.startswith("ARGS:")]
+    assert args_line.split().count("--noupdate") == 1
+
+
+def test_dependency_check_wrapper_keeps_the_analyzers_without_the_offline_switch(
+    tmp_path,
+):
+    result = run_dc_wrapper(tmp_path, None)
+
+    assert "--disableCentral" not in result.stdout
+    assert "--noupdate" not in result.stdout
 
 
 def test_dependency_check_wrapper_fails_closed_without_a_property_file(tmp_path):

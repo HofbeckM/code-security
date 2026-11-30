@@ -8,9 +8,12 @@ reports/<repo>/<scanner>/ (None if the scanner failed or had nothing to scan).
 Orchestration and ticket sync live in scripts/scan.py.
 """
 
+import contextlib
+import contextvars
 import json
 import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 from scripts.config_manager import RepositoryConfig
@@ -59,6 +62,31 @@ def sonar_project_key(repo: RepositoryConfig, key_suffix: str = "") -> str:
 # ==========================================================================
 
 
+# Set by the pipeline modes: True/False overrides TRIVY_IMAGE_SCAN, None leaves
+# the decision to the environment.
+_IMAGE_SCANS: contextvars.ContextVar[bool | None] = contextvars.ContextVar(
+    "trivy_image_scans", default=None
+)
+
+
+@contextlib.contextmanager
+def image_scan_policy(enabled: bool | None) -> Iterator[None]:
+    """Inside this block the image scans are on/off regardless of the environment."""
+    token = _IMAGE_SCANS.set(enabled)
+    try:
+        yield
+    finally:
+        _IMAGE_SCANS.reset(token)
+
+
+def image_scans_enabled() -> bool:
+    """Whether Trivy also scans the images referenced in the source tree."""
+    forced = _IMAGE_SCANS.get()
+    if forced is not None:
+        return forced
+    return os.getenv("TRIVY_IMAGE_SCAN", "true").lower() not in ("0", "false", "no")
+
+
 def run_trivy(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     """
     Runs Trivy: filesystem scan of the repo plus a scan of all referenced
@@ -69,11 +97,7 @@ def run_trivy(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     executor = get_executor()
     if not executor.available("trivy"):
         return None
-    image_scan = os.getenv("TRIVY_IMAGE_SCAN", "true").lower() not in (
-        "0",
-        "false",
-        "no",
-    )
+    image_scan = image_scans_enabled()
     if image_scan and not executor.supports_image_scans:
         # Skipping the images silently would make the next sync close their
         # tickets as "no longer found" - abort instead.
@@ -279,6 +303,15 @@ def run_osv(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     _ok, output = executor.osv(repo.name, REPOS_DIR / repo.name)
     if executor.osv_found_no_packages:
         _skip("osv", "no package manifest found in the source")
+        return None
+
+    if executor.osv_failed:
+        # OSV prints an empty result next to the error (for example when the
+        # offline database is missing): that must not count as "no findings".
+        logger.error(
+            "OSV-Scanner failed (not a scan result); with frozen databases the "
+            "local OSV database must exist already"
+        )
         return None
 
     if output.strip():

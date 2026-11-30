@@ -5,7 +5,6 @@ from pathlib import Path
 
 from scripts.build_profile import BuildProfile
 from scripts.executors.base import (
-    OSV_NO_PACKAGES_EXIT,
     TRIVY_IMAGE_SUBDIR,
     Executor,
     RunResult,
@@ -172,9 +171,7 @@ class DockerExecutor(Executor):
             timeout=300,
             status_out=status,
         )
-        self.osv_found_no_packages = status == [OSV_NO_PACKAGES_EXIT] and not (
-            result[1].strip()
-        )
+        self._record_osv_outcome(status, result[1])
         return result
 
     def dependency_check(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -196,7 +193,11 @@ class DockerExecutor(Executor):
             [
                 "docker",
                 "exec",
-                *(["-e", "DC_NO_UPDATE=true"] if self.databases_frozen else []),
+                *(
+                    ["-e", "DC_NO_UPDATE=true", "-e", "DC_OFFLINE=true"]
+                    if self.databases_frozen
+                    else []
+                ),
                 container,
                 "/scanner/run-scan.sh",
                 repo_name,

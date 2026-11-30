@@ -1,7 +1,6 @@
 """Tests for the scanner executors (docker golden values, native stubs)."""
 
 import json
-import stat
 from pathlib import Path
 
 import pytest
@@ -18,6 +17,7 @@ from scripts.executors.native import NativeExecutor
 from tests.executor_recording import (
     REPO_NAME,
     install_docker_fake,
+    install_native_stubs,
     make_repo,
     prepare_workspace,
     run_all_docker_runners,
@@ -85,31 +85,6 @@ def test_golden_covers_all_container_runners():
 # Native executor with stub programs on a temporary PATH
 # --------------------------------------------------------------------------
 
-STUB = """#!/bin/sh
-echo "$0 $*" >> "$STUB_LOG"
-case "${0##*/}" in
-  trivy)
-    while [ $# -gt 0 ]; do
-      if [ "$1" = "--output" ]; then echo '{"Results": []}' > "$2"; fi
-      shift
-    done ;;
-  gitleaks)
-    while [ $# -gt 0 ]; do
-      if [ "$1" = "--report-path" ]; then echo '[]' > "$2"; fi
-      shift
-    done ;;
-  osv-scanner)
-    echo '{"results": []}'
-    echo 'warning on stderr' >&2 ;;
-  dependency-check)
-    while [ $# -gt 0 ]; do
-      if [ "$1" = "--out" ]; then echo '{}' > "$2/dependency-check-report.json"; fi
-      shift
-    done ;;
-esac
-exit 0
-"""
-
 
 @pytest.fixture(name="native_env")
 def native_env_fixture(tmp_path, monkeypatch):
@@ -117,21 +92,7 @@ def native_env_fixture(tmp_path, monkeypatch):
     monkeypatch.setenv("SCAN_EXECUTOR", "native")
     report_dir = prepare_workspace(tmp_path / "ws", monkeypatch)
     monkeypatch.setenv("TRIVY_IMAGE_SCAN", "false")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log = tmp_path / "stub.log"
-    monkeypatch.setenv("STUB_LOG", str(log))
-    monkeypatch.setenv("PATH", str(bin_dir))
-    for program in (
-        "trivy",
-        "osv-scanner",
-        "gitleaks",
-        "dependency-check",
-        "sonar-scanner",
-    ):
-        path = bin_dir / program
-        path.write_text(STUB, encoding="utf-8")
-        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    bin_dir, log = install_native_stubs(tmp_path, monkeypatch)
     return report_dir, bin_dir, log
 
 
@@ -347,14 +308,16 @@ def _docker_calls(tmp_path, monkeypatch, frozen):
 def test_docker_frozen_databases(tmp_path, monkeypatch):
     trivy, osv, dependency_check = _docker_calls(tmp_path, monkeypatch, True)
 
-    assert trivy[3:6] == ["trivy", "fs", "--skip-db-update"]
-    assert "/osv-scanner --offline-vulnerabilities --format" in osv[-1]
+    assert trivy[3:7] == ["trivy", "fs", "--skip-db-update", "--offline-scan"]
+    assert "/osv-scanner --offline-vulnerabilities --offline --format" in osv[-1]
     assert "download" not in osv[-1]
-    assert dependency_check[:5] == [
+    assert dependency_check[:7] == [
         "docker",
         "exec",
         "-e",
         "DC_NO_UPDATE=true",
+        "-e",
+        "DC_OFFLINE=true",
         "dependency_check_scanner",
     ]
 
@@ -387,10 +350,11 @@ def test_native_frozen_databases(native_env, monkeypatch):
         scanners.run_dependency_check(repo, report_dir)
     trivy, osv, dependency_check = _logged(log)
 
-    assert " fs --skip-db-update " in trivy
-    assert " --offline-vulnerabilities --format " in osv
+    assert " fs --skip-db-update --offline-scan " in trivy
+    assert " --offline-vulnerabilities --offline --format " in osv
     assert "download" not in osv
-    assert dependency_check.endswith(" --noupdate")
+    assert " --noupdate --disableCentral " in dependency_check
+    assert dependency_check.count("--noupdate") == 1
 
 
 def test_native_head_side_downloads_the_osv_database(native_env):

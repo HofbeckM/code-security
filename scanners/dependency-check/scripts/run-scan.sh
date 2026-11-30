@@ -16,6 +16,9 @@
 #                  If set -> always used (e.g. internal mirror).
 #                  Empty + no API key -> official Dependency-Check mirror.
 #   DC_NO_UPDATE   "true" -> --noupdate (only uses the existing NVD cache)
+#   DC_OFFLINE     "true" -> additionally switches off the analyzers that ask
+#                  a remote service (Central, OSS Index, Node/Yarn/Pnpm audit,
+#                  known-exploited feed); set for frozen (pull request) runs
 #   DC_EXTRA_ARGS  Additional arguments for dependency-check.sh
 #   DC_SCAN_PATH   Overrides the scan path (default /scan/<project>)
 #   DC_OUT_DIR     Overrides the report directory
@@ -94,9 +97,22 @@ else
          "NVD API: https://nvd.nist.gov/developers/request-an-api-key" >&2
 fi
 
+NO_UPDATE=false
 case "${DC_NO_UPDATE:-false}" in
-    true | TRUE | 1 | yes) set -- "$@" --noupdate ;;
+    true | TRUE | 1 | yes) NO_UPDATE=true ;;
 esac
+OFFLINE=false
+case "${DC_OFFLINE:-false}" in
+    true | TRUE | 1 | yes) OFFLINE=true NO_UPDATE=true ;;
+esac
+if [ "$NO_UPDATE" = true ]; then
+    set -- "$@" --noupdate
+fi
+
+if [ "$OFFLINE" = true ]; then
+    set -- "$@" --disableCentral --disableOssIndex --disableNodeAudit \
+        --disableYarnAudit --disablePnpmAudit --disableKnownExploited
+fi
 
 # shellcheck disable=SC2086 # DC_EXTRA_ARGS is meant to be word-split
 set -- "$@" ${DC_EXTRA_ARGS:-}

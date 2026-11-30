@@ -24,8 +24,14 @@ python scripts/scan.py --ci-pr --source . --project my-app --quality-gate strict
   accepted because the name becomes a directory name. A project that exists in
   `config/repositories.yaml` uses its gate and tracker settings. The project is never taken
   from the scanned repository (see "Project file").
-- `--scanner` and `--skip-sonarqube` work as in normal runs. `--import-only` is refused: a
+- `--scanner` and `--skip-sonarqube` work as in normal runs. A scanner that is named here
+  but not enabled in `global.scanners` fails the run with exit code 1 (it is not skipped
+  quietly, the gate would then judge a smaller scan). `--import-only` is refused: a
   run only evaluates its own reports.
+- `--image-scans`: also scan the container images referenced in the source tree with Trivy
+  (this asks the registries). `--ci-pr` leaves them out unless this option is given; `--ci`
+  follows `TRIVY_IMAGE_SCAN` as before. Tickets of image findings are never closed by a run
+  that did not scan images.
 - Gate: `--quality-gate <name>` selects a gate of the central configuration (an unknown name
   ends the run with exit code 1), `--max-critical|high|medium|low <n>` override single
   limits (the gate is then named `<name>+cli`). Both modes always enforce the gate. These
@@ -40,6 +46,32 @@ python scripts/scan.py --ci-pr --source . --project my-app --quality-gate strict
   works but triggers a warning: the build could read it from the process that started the
   scan. Hand secrets over from a step before the scan, never as environment of the scan
   step.
+
+## Offline databases in pull request runs
+
+A `--ci-pr` run never downloads or updates anything and sends no package names to a remote
+service, with or without `--baseline-ref`:
+
+| Scanner | Option in `--ci-pr` |
+|---|---|
+| Trivy | `--skip-db-update --offline-scan` |
+| OSV-Scanner | `--offline-vulnerabilities --offline` (local copy of the database, no download, no resolution of transitive dependencies through a remote service) |
+| Dependency-Check | `--noupdate` and the analyzers that ask a remote service are off (Central, OSS Index, Node, Yarn and Pnpm audit, known-exploited feed) |
+
+The databases must therefore exist already (the cache of a `--ci` run, see
+`docs/ci-agent.md`). A missing database ends the scan of that scanner and the run with exit
+code 1 and a message; it is never fetched. A `--ci` run keeps the OSV copy fresh
+(`--offline-vulnerabilities --download-offline-databases`).
+
+## Dependencies that cannot be resolved
+
+The scanners read lock files and restore artifacts. If a checkout holds manifests without
+them (a .NET project file without `obj/project.assets.json` or `packages.lock.json`, a
+`package.json` with dependencies but no lock file in its folder or a parent, a `Pipfile`,
+`Cargo.toml`, `Gemfile` or `composer.json` without its lock file), the transitive packages
+are not scanned and the run would still end green. The run therefore logs a warning per
+ecosystem and repeats it in the summary (`WARNING: ...`). It does not change the exit code.
+Run the restore or install step before the scan, or commit the lock file.
 
 ## Isolation
 

@@ -51,6 +51,7 @@ from scripts import (
     baseline_gate,
     build_profile,
     ci_workspace,
+    dependency_coverage,
     git_providers,
     process_guard,
     quality_gate,
@@ -75,6 +76,7 @@ from scripts.scanners import (
     SCANNER_MAP,
     SKIPPED_SCANNERS,
     export_sonarqube_issues,
+    image_scan_policy,
     run_sonarqube_scan,
 )
 from scripts.trackers import gate_severity_counts, read_accepted_keys
@@ -343,6 +345,14 @@ def _active_scanners(
     return [s for s in scanners if s in installed]
 
 
+def _requested_but_disabled(
+    config: ConfigManager, scanners: list[str] | None
+) -> list[str]:
+    """Scanners named on the command line that this installation has not enabled."""
+    installed = config.global_config.scanners
+    return [s for s in scanners or [] if s not in installed]
+
+
 def _new_critical(stats: dict) -> int:
     """Newly created critical tickets of the primary tracker."""
     return int((stats.get("created_by_severity") or {}).get("critical") or 0)
@@ -505,7 +515,8 @@ def _scan_and_collect(
     Runs the scan steps; True = ran, False = failed, None = nothing to scan.
 
     Only the reports of steps that ran stay. frozen: None leaves the scanner
-    databases alone, otherwise the baseline gate policy applies to them.
+    databases alone, otherwise the database policy of the CI modes applies
+    (True: no update and no download, False: a local copy that is refreshed).
     """
     SKIPPED_SCANNERS.clear()
     policy = (
@@ -526,9 +537,28 @@ def _scan_and_collect(
     for name in SKIPPED_SCANNERS:
         if scans.get(name) is False:
             scans[name] = None
+    # A scanner that was asked for but is not enabled is a failed scan, not a
+    # smaller scan: the gate must not turn green on the remaining ones.
+    for name in _requested_but_disabled(config, scanners):
+        logger.error("Scanner %s was requested but is not enabled", name)
+        scans[name] = False
+    if frozen:
+        _explain_frozen_failures(scans)
     if not ci_workspace.discard_unsuccessful(report_dir, scans):
         scans["workspace"] = False
     return scans
+
+
+def _explain_frozen_failures(scans: dict[str, bool | None]) -> None:
+    """Names the usual cause of a failed scan when databases are frozen."""
+    failed = [name for name, ok in scans.items() if ok is False]
+    if failed:
+        logger.error(
+            "Failed with frozen databases (%s): pull request runs never download "
+            "or update a database, so a missing local database ends the scan. "
+            "Prime the database cache with a main run (--ci) first.",
+            ", ".join(failed),
+        )
 
 
 def _run_ci_scans(
@@ -539,7 +569,6 @@ def _run_ci_scans(
     report_dir: Path,
     scanners: list[str] | None,
     skip_sonarqube: bool,
-    with_baseline: bool = False,
 ) -> dict[str, bool | None]:
     """
     Scans in a clean report directory.
@@ -558,9 +587,17 @@ def _run_ci_scans(
         scanners,
         skip_sonarqube,
         SONAR_PR_KEY_SUFFIX if mode == CI_PR else "",
-        # with a baseline the head side keeps the OSV database for the base
-        frozen=False if with_baseline else None,
+        # Pull requests never touch the network for databases, with or without
+        # a baseline; a main run keeps the shared database cache fresh.
+        frozen=mode == CI_PR,
     )
+
+
+def _image_scan_setting(mode: str, requested: bool | None) -> bool | None:
+    """Image scans of a CI run: pull requests only on request, main by environment."""
+    if requested is not None:
+        return requested
+    return False if mode == CI_PR else None
 
 
 def scan_ci(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -573,6 +610,7 @@ def scan_ci(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     skip_sonarqube: bool = False,
     baseline: BaselineRequest | None = None,
     accepted_file_keys: set[str] | None = None,
+    image_scans: bool | None = None,
 ) -> dict:
     """
     Scan workflow for a pipeline: a checkout instead of a clone.
@@ -595,6 +633,13 @@ def scan_ci(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 
     accepted_file_keys (pull requests only) are the accepted risks read from an
     accepted-keys.json of the main run; no ticket store is read then.
+
+    Pull requests use the scanner databases as they are (never an update, never
+    a download, offline OSV) with or without a baseline; a missing database
+    fails the scan. A main run keeps the shared database cache fresh.
+
+    image_scans: None = pull requests do not scan images (no registry access),
+    a main run follows TRIVY_IMAGE_SCAN; True/False decides for both.
     """
     results: dict = {
         "project": repo.name,
@@ -605,7 +650,10 @@ def scan_ci(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         "trackers": {},
         "tracker_keys": [],
         "quality_gate": None,
+        "warnings": dependency_coverage.find_gaps(source),
     }
+    for warning in results["warnings"]:
+        logger.warning("Dependency coverage - %s", warning)
     if mode == CI_PR:
         ci_workspace.scrub_write_credentials()
     base_run = None
@@ -621,6 +669,7 @@ def scan_ci(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         with (
             ci_workspace.project_lock(REPORTS_DIR, repo.name),
             ci_workspace.staged_for_run(REPOS_DIR, repo.name),
+            image_scan_policy(_image_scan_setting(mode, image_scans)),
         ):
             results["scans"] = _run_ci_scans(
                 repo,
@@ -630,7 +679,6 @@ def scan_ci(  # pylint: disable=too-many-arguments,too-many-positional-arguments
                 report_dir,
                 scanners,
                 skip_sonarqube,
-                with_baseline=base_run is not None,
             )
             if "workspace" in results["scans"] or "source" in results["scans"]:
                 return results  # no clean, complete set of reports to evaluate
@@ -853,6 +901,15 @@ def _add_ci_arguments(parser: argparse.ArgumentParser) -> None:
         "work the same. Plain environment variables stay readable for the build",
     )
     parser.add_argument(
+        "--image-scans",
+        action="store_const",
+        const=True,
+        default=None,
+        help="Also scan the container images referenced in the source tree "
+        "(registry access). --ci-pr leaves them out unless this is given; "
+        "--ci follows TRIVY_IMAGE_SCAN (CI modes)",
+    )
+    parser.add_argument(
         "--accepted-keys-file",
         type=Path,
         default=None,
@@ -911,6 +968,7 @@ def _ci_only_options(args: argparse.Namespace) -> list[str]:
         "source",
         "secrets_file",
         "accepted_keys_file",
+        "image_scans",
         "build_profile",
         "build_command",
         "build_dir",
@@ -1055,6 +1113,7 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
         skip_sonarqube=args.skip_sonarqube,
         baseline=baseline,
         accepted_file_keys=accepted_file_keys,
+        image_scans=args.image_scans,
     )
     results["build_profile"] = profile.kind if profile else ""
     _print_summary([results])
@@ -1204,6 +1263,8 @@ def _print_summary(results: list[dict]) -> None:
             print(f"    {'ticket-sync':20s} [{icon}]")
         if r.get("quality_gate"):
             print(f"    {quality_gate.summary(r['quality_gate'])}")
+        for warning in r.get("warnings", []):
+            print(f"    WARNING: {warning}")
 
     print()
 

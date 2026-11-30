@@ -14,9 +14,9 @@ from pathlib import Path
 
 from scripts import build_profile as profiles
 from scripts.executors.base import (
-    OSV_NO_PACKAGES_EXIT,
     Executor,
     RunResult,
+    dc_frozen_args,
     gitleaks_args,
     osv_db_args,
     sonar_source_args,
@@ -145,9 +145,7 @@ class NativeExecutor(Executor):
             discard_stderr=True,
             status_out=status,
         )
-        self.osv_found_no_packages = status == [OSV_NO_PACKAGES_EXIT] and not (
-            result[1].strip()
-        )
+        self._record_osv_outcome(status, result[1])
         return result
 
     def gitleaks(
@@ -205,8 +203,8 @@ class NativeExecutor(Executor):
         elif os.getenv("DC_SUPPRESSION_FILE"):
             logger.warning("DC_SUPPRESSION_FILE not found: %s", suppressions)
         args += shlex.split(os.getenv("DC_EXTRA_ARGS", ""))
-        if self.databases_frozen and "--noupdate" not in args:
-            args.append("--noupdate")
+        if self.databases_frozen:
+            args += [a for a in dc_frozen_args() if a not in args]
         try:
             ok, output = self._run(
                 [_program("dependency_check") or "dependency-check", *args],

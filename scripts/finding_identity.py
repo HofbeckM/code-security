@@ -16,8 +16,9 @@ across scans. It is built per tool family:
   features, not by their position, so removing one does not hand its ticket
   to the other. Limit: two secrets with identical rule, file, entropy and
   context (e.g. equal-length keys whose characters are all distinct, which
-  share one entropy value) are only separated by their order (see `number_duplicates`); removing the
-  earlier one then moves its key to the remaining one. A rotated secret
+  share one entropy value) are only separated by their order (see
+  `number_duplicates`); removing the earlier one then moves its key to the
+  remaining one. A rotated secret
   changes the entropy and therefore counts as a new finding.
 * Everything else (unused dependencies, vulture, ZAP): rule + file +
   normalized text.

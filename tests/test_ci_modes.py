@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import requests
 
-from scripts import ci_workspace, scan
+from scripts import accepted_keys, ci_workspace, scan
 from scripts.config_manager import (
     ConfigManager,
     DefectDojoSettings,
@@ -388,6 +388,97 @@ def test_pr_gate_respects_accepted_risks_read_with_the_reader_key(env, monkeypat
 
     assert accepted == {critical["_dedup_key"]}
     assert dojo.requests and {method for method, _ in dojo.requests} == {"GET"}
+
+
+def test_ci_main_exports_the_accepted_keys_as_a_file(env, monkeypatch):
+    use_tracker(monkeypatch, env.calls)
+    scan.scan_ci(env.repo, env.config, scan.CI_MAIN, checkout(env.tmp), STRICT)
+    findings, _, _ = parse_reports(scan.REPORTS_DIR / "demo")
+    critical = next(f for f in findings if f["severity"].lower() == "critical")
+    use_tracker(monkeypatch, env.calls, accepted=[critical["_dedup_key"]])
+
+    scan.scan_ci(env.repo, env.config, scan.CI_MAIN, checkout(env.tmp), STRICT)
+
+    exported = scan.REPORTS_DIR / "demo" / accepted_keys.FILE_NAME
+    assert accepted_keys.load(exported, "demo") == {critical["_dedup_key"]}
+    assert "Synthetic issue" not in exported.read_text(encoding="utf-8")
+
+
+def test_ci_main_without_a_working_sync_writes_no_file(env, monkeypatch):
+    use_tracker(monkeypatch, env.calls, fail=True)
+
+    results = scan.scan_ci(
+        env.repo, env.config, scan.CI_MAIN, checkout(env.tmp), STRICT
+    )
+
+    assert scan._ci_exit_code(results) == 1
+    assert not (scan.REPORTS_DIR / "demo" / accepted_keys.FILE_NAME).exists()
+
+
+def test_pr_gate_reads_the_accepted_keys_file_and_no_store(env, monkeypatch, tmp_path):
+    forbid_tracker_writes(monkeypatch)
+    findings_file = tmp_path / "keys.json"
+    scan.scan_ci(env.repo, env.config, scan.CI_PR, checkout(env.tmp), RELAXED)
+    parsed, _, _ = parse_reports(scan.REPORTS_DIR / "demo")
+    critical = next(f for f in parsed if f["severity"].lower() == "critical")
+    accepted_keys.write(findings_file, "demo", {critical["_dedup_key"]})
+    monkeypatch.setattr(
+        scan,
+        "read_accepted_keys",
+        lambda *_a: pytest.fail("the ticket store must not be read"),
+    )
+    args = ci_args(
+        checkout(env.tmp),
+        "-p",
+        "demo",
+        "--accepted-keys-file",
+        str(findings_file),
+        "--max-critical",
+        "0",
+    )
+
+    assert scan._scan_ci_project(env.config, args) == 0
+
+
+def test_pr_gate_without_the_key_in_the_file_stays_red(env, monkeypatch, tmp_path):
+    forbid_tracker_writes(monkeypatch)
+    keys = tmp_path / "keys.json"
+    accepted_keys.write(keys, "demo", {"trivy|CVE-1999-1|other.txt|0"})
+    args = ci_args(
+        checkout(env.tmp),
+        "-p",
+        "demo",
+        "--accepted-keys-file",
+        str(keys),
+        "--max-critical",
+        "0",
+    )
+
+    assert scan._scan_ci_project(env.config, args) == 2
+
+
+@pytest.mark.parametrize("content", ["{broken", '{"version": 9}'])
+def test_pr_gate_with_a_broken_keys_file_exits_1_before_scanning(
+    env, monkeypatch, tmp_path, content
+):
+    forbid_tracker_writes(monkeypatch)
+    keys = tmp_path / "keys.json"
+    keys.write_text(content, encoding="utf-8")
+    args = ci_args(checkout(env.tmp), "-p", "demo", "--accepted-keys-file", str(keys))
+
+    assert scan._scan_ci_project(env.config, args) == 1
+    assert not env.calls  # no scanner ran
+
+
+def test_a_main_run_refuses_the_keys_file_option(env, tmp_path):
+    keys = tmp_path / "keys.json"
+    accepted_keys.write(keys, "demo", set())
+    args = scan._build_parser().parse_args(
+        ["--ci", "--source", str(checkout(env.tmp)), "-p", "demo",
+         "--accepted-keys-file", str(keys)]
+    )  # fmt: skip
+
+    assert scan._scan_ci_project(env.config, args) == 1
 
 
 def test_pr_run_without_a_readable_store_counts_everything(env, monkeypatch, caplog):

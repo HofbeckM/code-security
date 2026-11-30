@@ -9,9 +9,11 @@ pipeline run with the testcenter, using the scanners as **local programs**
 | Docker socket | not mounted, the image has no Docker client |
 | Privileges | `privileged: false`, all capabilities dropped, `no-new-privileges` |
 | User | not root: `user: AGENT_UID:AGENT_GID` (default 1000:1000) |
-| Workspace | part of the container (`/work`), emptied at every start and stop |
+| Workspace | part of the container, emptied at every start and after the run: `/work`, reports (`/opt/testcenter/reports`), staged checkouts (`/opt/testcenter/repos`); `/tmp` is a tmpfs |
+| One job per start | `AZP_ONCE=true` by default; the restart policy starts the container again for the next job |
+| Network | own network `ci-agent-net`, not `devsecops-net`: no route to the registry, the reports server, the ZAP API or the databases of the other profiles |
 | Caches | host directory (`AGENT_CACHE_HOST_DIR`): Trivy and OSV databases, NVD data, NuGet, npm |
-| Token | `AZP_TOKEN` only from the environment; neither the agent nor pipeline steps inherit it |
+| Token | `AZP_TOKEN` only from the environment; no process a pipeline step can read has it in its environment (see below) |
 
 Image contents (all pinned by version and SHA256 in `agent/Dockerfile`, checked while building;
 base image by digest): Azure Pipelines agent, Trivy, OSV-Scanner, Gitleaks, OWASP
@@ -51,9 +53,28 @@ active if `dependency_check` is listed in `global.scanners` of `config/repositor
 docker compose --profile ci-agent run --rm -e AZP_DRY_RUN=true ci-agent
 ```
 
-`AZP_ONCE=true` takes exactly one job, deregisters and exits. On `docker compose stop` the
-agent deregisters itself. Renew the token before it expires; the agent cannot
-register again without it.
+`AZP_ONCE=true` (the default) takes exactly one job, deregisters and exits; with a restart
+policy (set in `docker-compose.local.yml` and `docker-compose.prod.yml`) the container then
+starts again and registers anew with an empty workspace. Set `AZP_ONCE=false` only for a
+trusted pool: a long-lived agent keeps what a job leaves in the caches and in its home
+directory. On `docker compose stop` the agent deregisters itself (60 s grace period).
+Renew the token before it expires; the agent cannot register again without it. Do not set
+the same `AZP_AGENT_NAME` for two agents: registration uses `--replace` and takes over an
+agent of the same name.
+
+### How the token is kept from pipeline steps
+
+`start.sh` hands the token over a pipe to a supervisor process that replaces it as PID 1,
+with an environment that no longer contains the token. The supervisor marks itself as not
+dumpable, so `/proc/<pid>/environ` and `/proc/<pid>/mem` of PID 1 are not readable for the
+jobs (same user, no `CAP_SYS_PTRACE`), uses the token for the registration and the
+deregistration only, and starts the agent without it. For this the service must not use
+`init: true` (the init process would keep the original environment); the supervisor reaps
+orphaned processes itself. The guarantee holds against pipeline steps, not against the
+host administrator (`docker inspect` shows the environment the container was created with).
+`NVD_API_KEY` stays in the container environment and is visible to jobs. The agent's own
+credentials (`/opt/azp-agent` is writable for the agent user) can be read by jobs as well,
+which is one more reason to run only trusted pipelines on this agent.
 
 ## Pipeline step
 
@@ -69,8 +90,9 @@ steps:
       NVD_API_KEY: $(NvdApiKey)   # only if Dependency-Check is active
 ```
 
-Reports end up in `/opt/testcenter/reports/<project>/` (including `merged.sarif`) and stay
-until the container is removed; the staged copy of the checkout is removed after every run.
+Reports end up in `/opt/testcenter/reports/<project>/` (including `merged.sarif`); copy them
+out with a pipeline artifact step. They are removed when the container starts again, like
+the staged copy of the checkout (which is also removed after every scan).
 The agent has no tracker write credentials. A pull request run never writes to a tracker anyway.
 
 ## Rules for the local agent

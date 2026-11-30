@@ -7,9 +7,11 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 START = ROOT / "agent" / "start.sh"
@@ -19,8 +21,14 @@ STUB_CONFIG = """#!/bin/sh
 echo "config $* [token-env=${VSTS_AGENT_INPUT_TOKEN:-}] [AZP_TOKEN=${AZP_TOKEN:-}]" >> "$STUB_LOG"
 """
 
+# The run stub plays a malicious pipeline step: it reads the environment of every
+# process it can see and counts the lines holding the token value (the expected
+# value is read from a file, not from the environment).
 STUB_RUN = """#!/bin/sh
 echo "run $* [AZP_TOKEN=${AZP_TOKEN:-}]" >> "$STUB_LOG"
+expected=$(cat "$STUB_PROBE_TOKEN_FILE")
+leaks=$(cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c -F -e "$expected")
+echo "leaks=$leaks owner-of-parent=$(stat -c %u /proc/$PPID/environ)" >> "$STUB_LOG.probe"
 if [ -n "${STUB_RUN_SLEEP:-}" ]; then
     trap 'echo "run got TERM" >> "$STUB_LOG"; exit 0' TERM
     touch "$STUB_READY"
@@ -55,13 +63,21 @@ class Agent:
         bin_dir.mkdir()
         # a wrapper, not a link: a link to a venv interpreter loses the venv
         python = bin_dir / "python"
+        # also records how many AZP_TOKEN entries the process starts with
         python.write_text(
-            f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8"
+            "#!/bin/sh\n"
+            'echo "$(tr "\\0" "\\n" < /proc/$$/environ | grep -c "^AZP_TOKEN=")"'
+            f' >> "{tmp}/python-token-env"\n'
+            f'exec "{sys.executable}" "$@"\n',
+            encoding="utf-8",
         )
         python.chmod(0o755)
         self.work, self.cache = tmp / "work", tmp / "cache"
-        self.work.mkdir()
-        self.cache.mkdir()
+        self.reports = tmp / "reports"
+        for directory in (self.work, self.cache, self.reports):
+            directory.mkdir()
+        self.token_file = tmp / "expected-token"
+        self.token_file.write_text(TOKEN, encoding="utf-8")
         self.log = tmp / "stub.log"
         self.ready = tmp / "ready"
         self.env = {
@@ -72,6 +88,8 @@ class Agent:
             "AGENT_CACHE_DIR": str(self.cache),
             "STUB_LOG": str(self.log),
             "STUB_READY": str(self.ready),
+            "STUB_PROBE_TOKEN_FILE": str(self.token_file),
+            "AGENT_CLEAN_DIRS": str(self.reports),
             "AZP_URL": "https://dev.example.invalid/acme",
             "AZP_POOL": "self-hosted-scanners",
             "AZP_TOKEN": TOKEN,
@@ -93,6 +111,10 @@ class Agent:
         proc = self.start(**env)
         out, _ = proc.communicate(timeout=60)
         return subprocess.CompletedProcess(proc.args, proc.returncode, out, "")
+
+    def probe(self) -> list[str]:
+        path = Path(f"{self.log}.probe")
+        return path.read_text(encoding="utf-8").splitlines()
 
     def calls(self) -> list[str]:
         return (
@@ -238,3 +260,64 @@ def test_a_stop_signal_deregisters_the_agent(agent):
     calls = agent.calls()
     assert "run got TERM" in calls
     assert calls[-1].startswith("config remove")
+
+
+def test_no_process_environment_holds_the_token_while_a_job_runs(agent):
+    # a value no other test or process on the machine uses
+    token = f"synthetic-pat-{uuid.uuid4().hex}"
+    agent.token_file.write_text(token, encoding="utf-8")
+
+    result = agent.run(AZP_TOKEN=token)
+
+    assert result.returncode == 0, result.stdout
+    leaks, parent_owner = agent.probe()[0].split()
+    assert leaks == "leaks=0"
+    # the supervisor holds the token for the deregistration; its /proc entry
+    # is root-owned, which is what denies a job the read of its memory
+    assert parent_owner == "owner-of-parent=0"
+
+
+def test_the_supervisor_starts_without_the_token_in_its_environment(agent):
+    agent.run()
+
+    # the last python call is the supervisor (the first ones are the checks)
+    counts = (agent.tmp / "python-token-env").read_text(encoding="utf-8").split()
+    assert counts[-1] == "0"
+
+
+def test_the_reports_and_checkouts_of_a_previous_job_are_removed(agent):
+    (agent.reports / "other-project").mkdir()
+    (agent.reports / "other-project" / "merged.sarif").write_text("x", encoding="utf-8")
+
+    agent.run(AZP_DRY_RUN="true")
+    assert not list(agent.reports.iterdir())
+
+    (agent.reports / "late").write_text("x", encoding="utf-8")
+    agent.run()
+    assert not list(agent.reports.iterdir())
+
+
+def _agent_service() -> dict:
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    return compose["services"]["ci-agent"]
+
+
+def test_the_agent_container_has_no_init_process():
+    # an init process (PID 1) would keep the original environment with the token
+    assert "init" not in _agent_service()
+
+
+def test_the_agent_is_not_in_the_shared_network():
+    assert _agent_service()["networks"] == ["ci-agent-net"]
+
+
+def test_the_agent_takes_one_job_per_container_start_by_default():
+    assert _agent_service()["environment"]["AZP_ONCE"] == "${AZP_ONCE:-true}"
+    example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert "\nAZP_ONCE=true\n" in example
+
+
+def test_the_agent_gets_time_to_deregister_and_a_temporary_directory_per_start():
+    service = _agent_service()
+    assert service["stop_grace_period"] == "60s"
+    assert any(entry.startswith("/tmp:") for entry in service["tmpfs"])

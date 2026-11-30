@@ -26,15 +26,21 @@ PRODUCT_TYPE = "CodeAnalytics"
 
 
 def compose(env: dict[str, str], *args: str, check: bool = True):
-    """Runs ``docker compose`` for the test project."""
-    return subprocess.run(
-        ["docker", "compose", "-p", PROJECT, "-f", str(COMPOSE_FILE), *args],
-        env={**os.environ, **env},
-        capture_output=True,
-        text=True,
-        check=check,
-        timeout=900,
-    )
+    """Runs ``docker compose`` for the test project (errors carry its output)."""
+    try:
+        return subprocess.run(
+            ["docker", "compose", "-p", PROJECT, "-f", str(COMPOSE_FILE), *args],
+            env={**os.environ, **env},
+            capture_output=True,
+            text=True,
+            check=check,
+            timeout=900,
+        )
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(
+            f"docker compose {' '.join(args)} failed ({error.returncode}): "
+            f"{(error.stderr or '').strip()}"
+        ) from error
 
 
 def _generated_environment() -> dict[str, str]:
@@ -151,6 +157,9 @@ def defectdojo_instance() -> Iterator[DefectDojoInstance]:
     """Starts the instance, yields it, removes containers and volumes."""
     env = _generated_environment()
     reader_password = "Rd1-" + secrets.token_hex(16)  # passes the password rules
+    # A run that was aborted leaves containers and volumes of this project
+    # behind (with other generated passwords); start from nothing.
+    compose(env, "down", "--volumes", "--remove-orphans", check=False)
     try:
         compose(env, "up", "-d", "--wait", "--wait-timeout", str(READY_TIMEOUT))
         host = compose(env, "port", "nginx", "8080").stdout.strip()

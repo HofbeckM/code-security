@@ -39,7 +39,7 @@ class FakeSonar:
         self.latest = "A-own"
         self.task = {"status": "SUCCESS", "analysisId": "A-own"}
         self.issues = [ISSUE]
-        self.after_issues = None  # callable run once the issues were served
+        self.after_issues = lambda: None  # run once the issues were served
         self.requests: list[str] = []
         outer = self
 
@@ -66,7 +66,7 @@ class FakeSonar:
                             else 0
                         ),
                     }
-                    if params["severities"][0] == "INFO" and outer.after_issues:
+                    if params["severities"][0] == "INFO":
                         outer.after_issues()
                 else:
                     self.send_error(404)
@@ -264,7 +264,7 @@ def test_a_pull_request_step_fails_without_a_report_task(step_env, monkeypatch):
 def test_a_pull_request_step_never_exports_without_a_scan_of_its_own(step_env):
     repo, report_dir, sonar = step_env
 
-    assert scan._run_sonarqube_step(repo, report_dir, True, "-pr-head") == {}
+    assert not scan._run_sonarqube_step(repo, report_dir, True, "-pr-head")
     assert not sonar.requests
 
 

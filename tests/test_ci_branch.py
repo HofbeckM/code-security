@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 from scripts import ci_branch, scan
-from tests.ci_modes_support import build_env, checkout  # noqa: F401  (fixture helper)
+from tests.ci_modes_support import build_env, checkout
 
 # pylint: disable=protected-access
 

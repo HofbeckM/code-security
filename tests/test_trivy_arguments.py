@@ -32,7 +32,7 @@ def test_file_system_scan_skips_the_build_and_environment_folders():
     assert "**/node_modules" in TRIVY_SKIP_DIRS
 
 
-def test_the_shared_configuration_carries_no_exclusions(monkeypatch):
+def test_the_shared_configuration_carries_no_exclusions():
     """TRIVY_CONFIG is loaded by every subcommand, also by ``trivy image``."""
     config = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
 

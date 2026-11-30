@@ -26,7 +26,7 @@ _REF_VARIABLES = ("BUILD_SOURCEBRANCH", "GITHUB_REF")
 
 def _normalize(ref: str) -> str:
     """``refs/heads/x`` -> ``x``; other refs (tags, pull requests) stay as given."""
-    return ref[len(_HEADS) :] if ref.startswith(_HEADS) else ref
+    return ref.removeprefix(_HEADS)
 
 
 def _checkout_branch(source: Path) -> str | None:

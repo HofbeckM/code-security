@@ -62,14 +62,23 @@ to "nothing accepted"). A damaged or foreign file also ends the run with exit co
 3. **Variable group** `testcenter-main` with the secret variables `SonarToken`,
    `DefectDojoApiKey` (optional `NvdApiKey`: the only place where the NVD key lives, the agent
    container has none). Reference it only from the main job and
-   restrict the group to the main pipeline. The pull request job references no group.
+   restrict the group to the main pipeline and to the default branch (branch control on the
+   group), and use only the main pool for the main job. The main job runs on the default branch
+   only, also when started by hand (condition on `Build.SourceBranch`), and `scan.py --ci`
+   checks the branch again. The pull request job references no group.
 4. **Pull requests:** for Azure Repos add the pipeline as *build validation* of the main
    branch and set it to **Optional**; a required check would block pull requests while the
    agent is offline. Pull requests from forks must not run on these agents: switch **off**
    "Build pull requests from forks" for a GitHub repository (there is no weaker option; fork
    code on a self-hosted agent is not supported). With Azure Repos, only people who can
    push to the repository can open pull requests.
-5. Set `mainPipelineId` of the pull request job to the definition id of the pipeline, so it can
+5. **One pull request scan at a time per project.** The SonarQube projects of pull requests are
+   shared, so the example runs the pull request job as a deployment job on an environment
+   (parameter `sonarLockEnvironment`, one per project) and sets `lockBehavior: sequential`.
+   Add the check **Exclusive lock** to that environment in the Azure DevOps UI; without the
+   check nothing is serialized. The export still proves that it reads its own analysis (see
+   [ci-mode.md](ci-mode.md)), so a missed lock fails a run instead of corrupting a result.
+6. Set `mainPipelineId` of the pull request job to the definition id of the pipeline, so it can
    fetch the artifact `AcceptedKeys` of the last main run.
 
 ## GitHub
@@ -84,6 +93,12 @@ needs Docker on the runner.
   only for a private repository whose pull request authors are all trusted; never in a
   public repository, and set "Require approval for all outside collaborators". The `if:`
   that skips forks is part of the workflow file and not a barrier by itself.
+- The main job runs for pushes to `main` only (`github.ref` condition); change both places if
+  the default branch has another name. `scan.py --ci` checks the branch again.
+- **One pull request scan at a time per project.** The pull request job uses a `concurrency`
+  group of the repository (`cancel-in-progress: false`). GitHub keeps one running and one
+  waiting run per group and cancels an older waiting run; start that pull request run again.
+  Without the group the export would fail on overlapping runs (see [ci-mode.md](ci-mode.md)).
 - Actions are pinned to a commit (Dependabot or Renovate keep them current).
 - The job permissions are `contents: read` and `security-events: write` (SARIF upload); the
   pull request job also gets `actions: read` to download the artifact of the main run.

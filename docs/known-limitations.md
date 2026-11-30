@@ -22,11 +22,34 @@ so that nobody has to rediscover them.
   there is no option to choose it. An optional switch (for example to add the misconfiguration
   scanner for Dockerfiles and IaC files) would let a project widen or narrow the scan.
 - **Broad Trivy exclusions.** Patterns such as `**/node_modules` and `**/build` in
-  `scanners/trivy/config/trivy.yaml` also hide a folder of that name that holds real source
+  `TRIVY_SKIP_DIRS` in `scripts/executors/base.py` also hide a folder of that name that holds real source
   code. Narrow them if your repositories use these names for source.
 - **Gitleaks rule `curl-auth-user`.** It produces false positives on documentation and test
   files that show `curl -u user:password` examples. Allow-list such paths in the central
   configuration.
+
+## Pipelines and SonarQube
+
+- **Shared pull request projects.** All pull requests of a project upload to
+  `<key>-pr-head` and `<key>-pr-base` (Community Edition has no pull request analysis). The
+  export proves that it reads its own analysis and fails the SonarQube step otherwise, but
+  parallel runs of one project therefore fail instead of both succeeding: serialize them
+  (Azure exclusive lock, GitHub `concurrency` group, which cancels older waiting runs). A pull
+  request token can still upload to these keys; give it rights on them only.
+- **New ecosystem in a pull request.** A pull request that adds a first manifest of an
+  ecosystem fails (OSV exit code 127, "no package read") until a main run has loaded the OSV
+  database of that ecosystem.
+- **Build output copies.** The folders `out`, `target`, `build`, `dist`, `publish`, `bin` and
+  `obj` count as build output wherever they are: the same advisory in the same package in
+  several of them is one finding, also for source folders that happen to carry these names or
+  for different projects. Tickets of earlier versions are matched through alias keys.
+- **Dependency-Check database in the pull request agent.** The agent copies the whole database
+  to its memory-backed home at every start; it counts against the container's memory limit
+  and a copy during an update of the main agent can be inconsistent (the scan then fails
+  closed). Not measured with a real database.
+- **Image scans with a read-only cache.** `trivy image` needs a writable cache directory; the
+  pull request agent mounts it read-only and leaves image scans off. Do not combine
+  `--image-scans` with it.
 
 ## Not measured yet
 
@@ -36,6 +59,10 @@ so that nobody has to rediscover them.
 - **Network capture of the offline guarantee.** Pull request runs are documented and tested
   to use only local databases. A packet capture that shows no outgoing traffic during such a
   run was not recorded.
+- **Report-task location with a real SonarQube.** The export finds `report-task.txt` under
+  the scanner's working folder (`.scannerwork`, the .NET scanner's `.sonarqube/out/.sonar`, the
+  Docker executor's mounted folder). The lookup and the API calls are tested against a fake
+  server; a run against a real SonarQube is still to be recorded.
 - **Real pipeline runs.** The Azure and GitHub templates are linted and expanded in tests,
   but no run on a real organisation or repository was done.
 - **Renovate lookups of agent tool versions.** Lookups against GitHub need a token; the

@@ -1130,9 +1130,10 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
         )
     configured = find_repo_config(config, name)
     repo = configured or RepositoryConfig(key=name.lower(), name=name)
-    if not ci_branch.verify_default_branch(args, repo, config, configured is not None):
-        return 1
-    gate = _ci_gate(config, repo, args)
+    on_branch = ci_branch.verify_default_branch(
+        args, repo, config, configured is not None
+    )
+    gate = _ci_gate(config, repo, args) if on_branch else None
     if gate is None:
         return 1
     valid, profile = _select_build_profile(args, repo, project_file)

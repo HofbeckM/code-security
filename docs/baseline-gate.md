@@ -78,6 +78,12 @@ The head is uploaded as `<key>-pr-head`, the merge base as `<key>-pr-base` (Comm
 Edition has no pull request analysis). The token needs rights on these two projects only.
 Compared like any other tool, by the identity key (rule, file, Sonar line hash).
 
+Both keys are shared by all pull requests of the project. Each export therefore proves that it
+reads the analysis of its own run (task id from `report-task.txt`, latest analysis of the
+project before and after the export, see [ci-mode.md](ci-mode.md)); a mismatch fails the
+SonarQube step instead of judging a foreign result. Overlapping runs of one project are
+serialized by the pipeline templates, see [pipelines.md](pipelines.md).
+
 ## Limits
 
 - Gitleaks reports the scanned path (`/scan/<project>/...` in the container, a host path

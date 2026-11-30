@@ -243,3 +243,21 @@ def test_a_marker_cannot_be_smuggled_past_the_detector(gate, project, kwargs):
     assert [row["rule"] for row in outcome["data"]["new"]] == [
         baseline_gate.MARKER_RULE
     ]
+
+
+@pytest.mark.parametrize(
+    "separator",
+    ["\r", "\x0c", " ", "\u0085"],
+    ids=lambda sep: f"U+{ord(sep):04X}",
+)
+def test_a_marker_behind_a_unicode_line_break_cannot_hide_a_secret(gate, separator):
+    add_secret_line(gate.repo, f"{separator}# gitleaks:allow")
+
+    outcome = gate(f"e2e-sep-{ord(separator):04x}", "pr", "--baseline-ref", "fixed")
+
+    head = list((outcome["reports"] / "gitleaks").glob("gitleaks-*.json"))
+    assert json.loads(head[0].read_text(encoding="utf-8")) == []
+    assert outcome["code"] == 2
+    assert [row["rule"] for row in outcome["data"]["new"]] == [
+        baseline_gate.MARKER_RULE
+    ]

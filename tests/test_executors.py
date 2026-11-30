@@ -76,7 +76,7 @@ def test_golden_covers_all_container_runners():
         "zap",
         "sonarqube",
     }
-    assert sum(len(calls) for calls in golden.values()) == 17
+    assert sum(len(calls) for calls in golden.values()) == 13
 
 
 # --------------------------------------------------------------------------
@@ -232,7 +232,7 @@ def test_native_image_scan_methods_raise():
     with pytest.raises(ExecutorUnsupportedError):
         executor.trivy_image(REPO_NAME, "alpine:3.20", 0, "HIGH", 60)
     with pytest.raises(ExecutorUnsupportedError):
-        executor.zap_prepare(REPO_NAME)
+        executor.zap_prepare(REPO_NAME, Path("."))
 
 
 def test_native_unused_deps_is_skipped_with_warning(native_env, caplog):

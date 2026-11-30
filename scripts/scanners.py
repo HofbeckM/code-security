@@ -375,7 +375,7 @@ def run_zap(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     if not executor.available("zap"):
         return None
 
-    executor.zap_prepare(repo.name)
+    executor.zap_prepare(repo.name, report_dir)
     stamp = timestamp()
     results = []
     for index, deployment in enumerate(targets):

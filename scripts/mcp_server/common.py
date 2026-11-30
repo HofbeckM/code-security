@@ -24,7 +24,7 @@ _SEVERITY_ALIASES = {"med": "medium", "moderate": "medium", "informational": "in
 
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,63}$")
 # repo.name ends up in directory names, Docker paths and an "sh -c" call
-# (process_utils.ensure_report_dir_writable) - hence deliberately strict.
+# (the OSV runner) - hence deliberately strict.
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)(?!.*//)(?!.*@\{)[A-Za-z0-9._/-]{1,200}$")
 

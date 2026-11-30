@@ -25,6 +25,8 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import dotenv
+
 from utils.helpers import setup_logging
 
 try:
@@ -144,8 +146,30 @@ def discard_unsuccessful(report_dir: Path, scans: dict[str, bool | None]) -> boo
     return ok
 
 
+def _guard_dotenv() -> None:
+    """
+    Keeps ``load_dotenv`` from bringing the write credentials back.
+
+    Several modules read ``.env`` when they are imported, and some are
+    imported lazily, after the credentials were removed.
+    """
+    original = dotenv.load_dotenv
+    if getattr(original, "keeps_write_credentials_out", False):
+        return
+
+    def guarded(*args, **kwargs):
+        loaded = original(*args, **kwargs)
+        for name in WRITE_CREDENTIALS:
+            os.environ.pop(name, None)
+        return loaded
+
+    guarded.keeps_write_credentials_out = True
+    dotenv.load_dotenv = guarded
+
+
 def scrub_write_credentials() -> list[str]:
     """Removes the tracker write credentials from this process (and children)."""
+    _guard_dotenv()
     removed = [name for name in WRITE_CREDENTIALS if os.environ.pop(name, None)]
     for name in removed:
         logger.warning(

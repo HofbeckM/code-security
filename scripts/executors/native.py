@@ -17,6 +17,7 @@ from scripts.executors.base import (
     Executor,
     RunResult,
     gitleaks_args,
+    sonar_source_args,
     trivy_fs_args,
 )
 from scripts.process_utils import run_cmd
@@ -220,15 +221,13 @@ class NativeExecutor(Executor):
                 f"-Dsonar.projectKey={project_key}",
                 f"-Dsonar.projectName={repo_name}",
                 f"-Dsonar.host.url={host_url}",
-                f"-Dsonar.token={token}",
                 f"-Dsonar.projectBaseDir={repo_path}",
-                "-Dsonar.sources=.",
-                # Analyze everything as source code, ignoring test paths of the
-                # repo's own sonar-project.properties (see the docker executor).
-                "-Dsonar.tests=",
+                *sonar_source_args(),
             ],
             f"sonarqube-{repo_name}",
             timeout=timeout,
+            # The token travels in the environment, not in the argument list.
+            env={**os.environ, "SONAR_TOKEN": token},
         )
 
 

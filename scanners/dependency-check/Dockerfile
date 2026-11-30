@@ -6,7 +6,7 @@
 # artifacts against the NVD via CPE/package URL and thus also finds e.g.
 # vendored binaries/JARs that are not listed in any lockfile.
 # =============================================================================
-FROM owasp/dependency-check:13.0.0
+FROM owasp/dependency-check:13.0.0@sha256:0e8f69ad5b00d62000937f4e57189812343f6903d9c83ee712012d51542a020a
 
 LABEL maintainer="DevSecOps Team"
 LABEL description="OWASP Dependency-Check scanner for SCA/CVE scans"

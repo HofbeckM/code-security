@@ -12,7 +12,7 @@
 # access to the Amazon Linux CDN). The build context is the repo root.
 # =============================================================================
 # Fixed version instead of "latest" to keep builds reproducible.
-FROM sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0
+FROM sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84
 
 USER root
 

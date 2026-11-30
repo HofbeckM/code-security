@@ -9,15 +9,14 @@ from scripts.executors.base import (
     Executor,
     RunResult,
     gitleaks_args,
+    sonar_source_args,
     trivy_fs_args,
     trivy_report_args,
 )
 from scripts.process_utils import (
     ensure_container_running,
-    ensure_report_dir_writable,
+    ensure_report_dirs,
     host_path,
-    make_writable_dirs,
-    run_as_root,
     run_cmd,
 )
 from utils.helpers import setup_logging
@@ -35,7 +34,11 @@ SCANNER_CONTAINERS = {
 
 MSG_CONTAINER_NOT_RUNNING = "Container %s is not running!"
 
-SONAR_SCANNER_IMAGE = os.getenv("SONAR_SCANNER_IMAGE", "sonarsource/sonar-scanner-cli")
+SONAR_SCANNER_IMAGE = os.getenv(
+    "SONAR_SCANNER_IMAGE",
+    "sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0"
+    "@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84",
+)
 
 # zap_scan.py scan types per deployment setting zap_scan_type
 _ZAP_TYPES = {"baseline": "spider", "full": "full", "api": "full"}
@@ -70,15 +73,9 @@ class DockerExecutor(Executor):
         severity: str,
     ) -> RunResult:
         container = SCANNER_CONTAINERS["trivy"]
-        # Create the report directories in the container (writable, so that
-        # the merged report can also be replaced during a native run)
-        make_writable_dirs(
-            container,
-            [
-                f"/reports/{repo_name}/trivy",
-                f"/reports/{repo_name}/{TRIVY_IMAGE_SUBDIR}",
-            ],
-        )
+        # Created on the host side (world-writable): the unprivileged container
+        # user can write into them and the next run can empty them again.
+        ensure_report_dirs(report_dir, "trivy", TRIVY_IMAGE_SUBDIR)
         return run_cmd(
             [
                 "docker",
@@ -131,12 +128,19 @@ class DockerExecutor(Executor):
         )
 
     def cleanup_trivy_images(self, repo_name: str) -> bool:
-        return run_as_root(
-            SCANNER_CONTAINERS["trivy"],
-            ["rm", "-rf", f"/reports/{repo_name}/{TRIVY_IMAGE_SUBDIR}"],
+        ok, _ = run_cmd(
+            [
+                "docker",
+                "exec",
+                SCANNER_CONTAINERS["trivy"],
+                "rm",
+                "-rf",
+                f"/reports/{repo_name}/{TRIVY_IMAGE_SUBDIR}",
+            ],
             "cleanup-trivy-images",
             timeout=60,
         )
+        return ok
 
     def osv(self, repo_name: str, repo_path: Path) -> RunResult:
         # OSV writes to stdout instead of --output
@@ -170,9 +174,9 @@ class DockerExecutor(Executor):
         timeout: int,
     ) -> RunResult:
         container = SCANNER_CONTAINERS["dependency_check"]
-        # Dependency-Check runs as UID 1000 and creates its subdirectory itself -
-        # that fails on a root-owned folder created on the host side.
-        ensure_report_dir_writable(container, repo_name)
+        # Dependency-Check runs as UID 1000: the host side creates the
+        # (world-writable) report directory.
+        ensure_report_dirs(report_dir, "dependency_check")
         # The scan logic (NVD key, suppressions, report renaming) lives in the
         # container wrapper so that the API key does not show up in the
         # process list.
@@ -193,17 +197,7 @@ class DockerExecutor(Executor):
         self, repo_name: str, repo_path: Path, report_dir: Path, report_name: str
     ) -> RunResult:
         container = SCANNER_CONTAINERS["gitleaks"]
-        run_cmd(
-            [
-                "docker",
-                "exec",
-                container,
-                "mkdir",
-                "-p",
-                f"/reports/{repo_name}/gitleaks",
-            ],
-            "mkdir-gitleaks",
-        )
+        ensure_report_dirs(report_dir, "gitleaks")
         return run_cmd(
             [
                 "docker",
@@ -218,8 +212,8 @@ class DockerExecutor(Executor):
             timeout=300,
         )
 
-    def zap_prepare(self, repo_name: str) -> bool:
-        return make_writable_dirs(SCANNER_CONTAINERS["zap"], [_zap_dir(repo_name)])
+    def zap_prepare(self, repo_name: str, report_dir: Path) -> bool:
+        return ensure_report_dirs(report_dir, "zap")
 
     def zap_scan(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -260,7 +254,9 @@ class DockerExecutor(Executor):
         token: str,
         timeout: int,
     ) -> RunResult:
-        # Run sonar-scanner-cli in the Docker network
+        # Run sonar-scanner-cli in the Docker network. The token travels in the
+        # environment ("-e SONAR_TOKEN" without a value takes it from the
+        # environment of this call), never in the argument list.
         return run_cmd(
             [
                 "docker",
@@ -269,21 +265,19 @@ class DockerExecutor(Executor):
                 "--network",
                 os.getenv("NETWORK_NAME", "devsecops-net"),
                 "-v",
-                f"{host_path(repo_path)}:/usr/src",
+                # Read-only source tree; the scanner's own working files go
+                # to a directory outside of it (see sonar.working.directory).
+                f"{host_path(repo_path)}:/usr/src:ro",
+                "-e",
+                "SONAR_TOKEN",
                 SONAR_SCANNER_IMAGE,
                 f"-Dsonar.projectKey={project_key}",
                 f"-Dsonar.projectName={repo_name}",
                 f"-Dsonar.host.url={host_url}",
-                f"-Dsonar.token={token}",
-                "-Dsonar.sources=.",
-                # A repo's own sonar-project.properties is often tailored to
-                # the layout of its build pipeline (e.g. paths prefixed with
-                # the project folder). If the test paths do not exist in the
-                # shallow clone, the scanner fails hard with "Invalid value of
-                # sonar.tests". Overridden as empty, it analyzes everything as
-                # source code.
-                "-Dsonar.tests=",
+                "-Dsonar.working.directory=/tmp/.scannerwork",
+                *sonar_source_args(),
             ],
             f"sonarqube-{repo_name}",
             timeout=timeout,
+            env={**os.environ, "SONAR_TOKEN": token},
         )

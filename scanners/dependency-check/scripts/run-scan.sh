@@ -67,7 +67,13 @@ if [ -n "${DC_NVD_DATAFEED:-}" ]; then
     set -- "$@" --nvdDatafeed "$DC_NVD_DATAFEED"
     echo "[dependency-check] NVD source: datafeed $DC_NVD_DATAFEED"
 elif [ -n "${NVD_API_KEY:-}" ]; then
-    set -- "$@" --nvdApiKey "$NVD_API_KEY"
+    # The key goes into a property file (mode 0600), not into the argument
+    # list: arguments are visible in the process list and the command line is
+    # logged below.
+    PROPERTY_FILE="$(umask 077 && mktemp /tmp/dc-XXXXXX.properties)"
+    trap 'rm -f "$PROPERTY_FILE"' EXIT
+    printf 'nvd.api.key=%s\n' "$NVD_API_KEY" > "$PROPERTY_FILE"
+    set -- "$@" --propertyfile "$PROPERTY_FILE"
     echo "[dependency-check] NVD source: REST API (NVD_API_KEY set)"
 else
     set -- "$@" --nvdDatafeed "$DEFAULT_NVD_DATAFEED"

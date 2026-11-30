@@ -54,6 +54,19 @@ def gitleaks_args(source: str, report_path: str) -> list[str]:
     ]
 
 
+def sonar_source_args() -> list[str]:
+    """Sonar arguments selecting the sources, shared by all executors."""
+    return [
+        "-Dsonar.sources=.",
+        # A repo's own sonar-project.properties is often tailored to the layout
+        # of its build pipeline (e.g. paths prefixed with the project folder).
+        # If the test paths do not exist in the shallow clone, the scanner
+        # fails hard with "Invalid value of sonar.tests". Overridden as empty,
+        # it analyzes everything as source code.
+        "-Dsonar.tests=",
+    ]
+
+
 class ExecutorUnsupportedError(RuntimeError):
     """The selected executor cannot perform this operation."""
 
@@ -153,7 +166,7 @@ class Executor(ABC):
             f"image scans are not supported by the '{self.name}' executor"
         )
 
-    def zap_prepare(self, repo_name: str) -> bool:
+    def zap_prepare(self, repo_name: str, report_dir: Path) -> bool:
         """Prepares the ZAP report directory."""
         raise ExecutorUnsupportedError(
             f"ZAP is not supported by the '{self.name}' executor"

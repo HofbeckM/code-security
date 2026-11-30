@@ -30,18 +30,19 @@ Output next to the reports of the head: `new-findings.json`, `new-findings.md`, 
 
 ## Same databases on both sides
 
-The head scan may update the vulnerability databases, the base scan must not:
+Pull request runs never update or download a database, so head and base see exactly the
+databases of the cache:
 
-| Scanner | Head | Base |
-|---|---|---|
-| Trivy | normal (updates if needed) | `--skip-db-update` |
-| Dependency-Check | normal | `--noupdate` (`DC_NO_UPDATE=true` in the container) |
-| OSV-Scanner | `--offline-vulnerabilities --download-offline-databases` | `--offline-vulnerabilities` |
+| Scanner | Head and base |
+|---|---|
+| Trivy | `--skip-db-update --offline-scan` |
+| Dependency-Check | `--noupdate` (`DC_NO_UPDATE=true` in the container) and no online analyzers (`DC_OFFLINE=true`) |
+| OSV-Scanner | `--offline-vulnerabilities --offline` |
 
 So an advisory that appears between the two scans cannot be blamed on the pull request.
 The executors add the options to their own command lines
-(`Executor.scanner_databases`, used through `baseline_gate.scanner_databases`). The head scan has to
-finish first because the base scan reuses its databases.
+(`Executor.scanner_databases`, used through `baseline_gate.scanner_databases`). A missing
+database fails the scan closed (exit code 1); the cache is filled by a `--ci` run.
 
 A tool that has no report on one side is **not compared** and a warning names it
 (`not_compared` in `new-findings.json`). A tool with nothing to scan on the base (for

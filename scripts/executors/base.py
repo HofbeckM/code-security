@@ -23,6 +23,8 @@ RunResult = tuple[bool, str]
 
 # Exit code of osv-scanner if the source contains nothing it can scan.
 OSV_NO_PACKAGES_EXIT = 128
+# Exit codes of OSV-Scanner that are no error: 0 = clean, 1 = findings.
+OSV_RESULT_EXITS = (0, 1, OSV_NO_PACKAGES_EXIT)
 
 
 def trivy_report_args(severity: str, output: str) -> list[str]:
@@ -39,23 +41,48 @@ _DATABASES_FROZEN: contextvars.ContextVar[bool | None] = contextvars.ContextVar(
 
 
 def trivy_db_args(frozen: bool | None) -> list[str]:
-    """Trivy option placed directly behind the subcommand (``fs``, ``image``)."""
-    return ["--skip-db-update"] if frozen else []
+    """
+    Trivy options placed directly behind the subcommand (``fs``, ``image``).
+
+    Frozen: no database update and no lookups that would send package names
+    to a remote service (``--offline-scan``).
+    """
+    return ["--skip-db-update", "--offline-scan"] if frozen else []
+
+
+# Dependency-Check analyzers that send package names or hashes to a remote
+# service. They stay off whenever the databases are frozen.
+DC_ONLINE_ANALYZER_ARGS = (
+    "--disableCentral",
+    "--disableOssIndex",
+    "--disableNodeAudit",
+    "--disableYarnAudit",
+    "--disablePnpmAudit",
+    "--disableKnownExploited",
+)
+
+
+def dc_frozen_args() -> list[str]:
+    """Dependency-Check options of a frozen run: no update, no online analyzer."""
+    return ["--noupdate", *DC_ONLINE_ANALYZER_ARGS]
 
 
 def osv_db_args(frozen: bool | None) -> list[str]:
     """
-    OSV options for a baseline comparison.
+    OSV options for runs with a local database copy.
 
-    Both sides work from a local copy of the OSV database
-    (``--offline-vulnerabilities``) so that they see the same advisories; the
-    head side downloads it, the frozen base side must not.
+    Both sides of a baseline comparison and every pull request run work from a
+    local copy of the OSV database (``--offline-vulnerabilities``) so that they
+    see the same advisories; a run that keeps the cache fresh downloads it
+    (``frozen=False``), a frozen run must not. ``--offline`` additionally
+    switches off the resolution of transitive dependencies, which would send
+    the package names of manifests without a lock file to a remote service.
     """
     if frozen is None:
         return []
-    return ["--offline-vulnerabilities"] + (
-        [] if frozen else ["--download-offline-databases"]
-    )
+    if frozen:
+        return ["--offline-vulnerabilities", "--offline"]
+    return ["--offline-vulnerabilities", "--download-offline-databases"]
 
 
 def trivy_fs_args(
@@ -125,6 +152,10 @@ class Executor(ABC):
     # Set by osv(): the last call found no package source to scan.
     osv_found_no_packages = False
 
+    # Set by osv(): the last call ended with an error (for example a missing
+    # offline database), whatever it printed on stdout.
+    osv_failed = False
+
     @staticmethod
     @contextlib.contextmanager
     def scanner_databases(frozen: bool | None) -> Iterator[None]:
@@ -141,6 +172,13 @@ class Executor(ABC):
             yield
         finally:
             _DATABASES_FROZEN.reset(token)
+
+    def _record_osv_outcome(self, status: list[int], stdout: str) -> None:
+        """Sets ``osv_found_no_packages`` and ``osv_failed`` from the exit code."""
+        self.osv_found_no_packages = status == [OSV_NO_PACKAGES_EXIT] and not (
+            stdout.strip()
+        )
+        self.osv_failed = bool(status) and status[0] not in OSV_RESULT_EXITS
 
     @property
     def databases_frozen(self) -> bool | None:

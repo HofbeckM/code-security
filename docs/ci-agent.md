@@ -108,7 +108,10 @@ pull request agent therefore mounts the cache directory of the main agent **read
 (`/cache:ro`) and runs with `AGENT_CACHE_READONLY=true`:
 
 - A job cannot write into the cache: `touch /cache/trivy/x` fails with "Read-only file system".
-- Pull request runs use frozen databases anyway (`--skip-db-update`, `--noupdate`, offline OSV).
+- Pull request runs always use frozen databases, with or without a baseline
+  (`--skip-db-update --offline-scan`, `--noupdate` without online analyzers, offline OSV
+  without download; see `docs/ci-mode.md`). OSV-Scanner's own error exit (for example a
+  missing database, which it reports next to an empty result) fails the scan.
 - If a database is missing in the cache (`trivy/db/trivy.db`, `xdg/osv-scanner`,
   `dependency-check/odc.mv.db`), `agent/start.sh` stops with a clear message before the agent
   registers (fail closed). It never downloads a database itself. Start `ci-agent-main` and run

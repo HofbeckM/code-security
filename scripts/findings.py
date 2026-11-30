@@ -158,32 +158,50 @@ def _advisory_fields(
     }
 
 
+# Folders that hold build output. A package that a build copies into several of
+# them (one dependency manifest per output folder) is one incident, not one per
+# copy.
+BUILD_OUTPUT_DIRS = frozenset(
+    {"bin", "obj", "publish", "out", "dist", "build", "target"}
+)
+BUILD_OUTPUT_LOCATION = "<build-output>"
+
+
+def _canonical_file(path: str) -> str:
+    """The path of a finding, or one shared name for all build output copies."""
+    if BUILD_OUTPUT_DIRS.intersection(path.replace("\\", "/").split("/")[:-1]):
+        return BUILD_OUTPUT_LOCATION
+    return path
+
+
 def _incident_location(finding: dict) -> str:
-    return "|".join(
-        (
-            finding["_location_file"],
-            _norm_package(finding["_package"]),
-            finding["_version"],
-        )
+    return _incident_location_of(
+        finding["_location_file"], finding["_package"], finding["_version"]
     )
+
+
+def _incident_location_of(file_path: str, package: str, version: str) -> str:
+    return "|".join((_canonical_file(file_path), _norm_package(package), version))
 
 
 def _merge_group(members: list[dict]) -> dict:
     members = sorted(members, key=lambda m: CVE_TOOLS.index(m["_tool"]))
-    first = members[0]
     tools = list(dict.fromkeys(m["_tool"] for m in members))
     ids = {a for m in members for a in m["_advisories"]}
     cves = sorted(i for i in ids if _CVE_ID_RE.match(i))
     others = sorted(ids - set(cves), key=lambda i: (not i.startswith("GHSA-"), i))
     primary = (cves or others)[0]
-    location = _incident_location(first)
+    # The first of several build output copies (by path) names the incident.
+    anchor = min(members, key=lambda m: m["_location_file"])
+    location = _incident_location(anchor)
     key = sca_key("cve", primary, location)
 
     file_path, package, version = (
-        first["_location_file"],
-        first["_package"],
-        first["_version"],
+        anchor["_location_file"],
+        anchor["_package"],
+        anchor["_version"],
     )
+    copies = sorted({m["_location_file"] for m in members} - {file_path})
     fixed = next((m["_fixed"] for m in members if m["_fixed"]), "")
     title = next(
         (m["_title"] for m in members if m["_title"] and m["_title"] not in ids),
@@ -202,6 +220,8 @@ def _merge_group(members: list[dict]) -> dict:
         f"**Target:** {file_path}",
         f"**Package:** {package} {version}".rstrip(),
     ]
+    if copies:
+        desc_parts.append(f"**Also in:** {len(copies)} more copies in build output")
     if fixed:
         desc_parts.append(f"**Fixed in:** {fixed}")
     if details:
@@ -290,12 +310,8 @@ def _ticket_incident_keys(vuln: dict) -> set[str]:
             if ": " in line
         )
     }
-    location = "|".join(
-        (
-            data.get("Target", ""),
-            _norm_package(data.get("Package", "")),
-            data.get("Installed", ""),
-        )
+    location = _incident_location_of(
+        data.get("Target", ""), data.get("Package", ""), data.get("Installed", "")
     )
     ids: set[str] = set()
     for label in ("CVE", "Advisories"):

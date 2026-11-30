@@ -72,7 +72,7 @@ def sonar_report(shift=0, with_hash=True):
     }
 
 
-def gitleaks_item(line, secret=SECRET, match=None):
+def gitleaks_item(line, secret=SECRET, match=None, entropy=4.2):
     return {
         "RuleID": "generic-api-key",
         "File": "config/settings.py",
@@ -81,8 +81,13 @@ def gitleaks_item(line, secret=SECRET, match=None):
         "Match": match or f"api_key = {SECRET}",
         "Fingerprint": f"config/settings.py:generic-api-key:{line}",
         "Description": "Generic API key",
-        "Entropy": 4.2,
+        "Entropy": entropy,
     }
+
+
+def redacted_item(line, entropy, match="REDACTED"):
+    """Item as written by `gitleaks --redact` (secret and match masked)."""
+    return gitleaks_item(line, secret="REDACTED", match=match, entropy=entropy)
 
 
 def write_json(path: Path, data) -> Path:
@@ -133,20 +138,47 @@ def test_gitleaks_key_survives_line_shift_and_hides_secret(tmp_path):
     assert keys(base) == keys(shifted)
     assert SECRET not in json.dumps(base) and SECRET not in json.dumps(shifted)
     other = parse_gitleaks_findings(
-        write_json(tmp_path / "other.json", [gitleaks_item(5, secret="different-1")])
+        write_json(tmp_path / "other.json", [gitleaks_item(5, entropy=3.1)])
     )
     assert keys(other) != keys(base)
 
 
-def test_gitleaks_key_falls_back_to_context_for_redacted_reports(tmp_path):
-    def report(line):
-        return [gitleaks_item(line, secret="REDACTED", match="api_key = REDACTED")]
+def test_gitleaks_key_does_not_contain_a_secret_hash():
+    """A plain hash of a weak secret could be guessed offline."""
+    plain = ident.gitleaks_key("r", "f.py", 4.2, "key = <redacted>")
+    assert ident.legacy_key("x", "y", "z") != plain
+    assert ident.gitleaks_key("r", "f.py", None, "key = <redacted>") != plain
+    assert not hasattr(ident, "secret_hash")
 
-    base = parse_gitleaks_findings(write_json(tmp_path / "b.json", report(5)))
-    shifted = parse_gitleaks_findings(write_json(tmp_path / "s.json", report(9)))
+
+def test_redacted_gitleaks_keys_survive_line_shift(tmp_path):
+    def report(shift):
+        return [redacted_item(5 + shift, 4.12), redacted_item(9 + shift, 3.77)]
+
+    base = parse_gitleaks_findings(write_json(tmp_path / "b.json", report(0)))
+    shifted = parse_gitleaks_findings(write_json(tmp_path / "s.json", report(7)))
+    assert len(set(keys(base))) == 2
     assert keys(base) == keys(shifted)
-    assert ident.secret_hash("REDACTED") == "" and ident.secret_hash("") == ""
-    assert keys(base) != [ident.gitleaks_key("generic-api-key", "config/settings.py")]
+
+
+def test_removing_one_redacted_secret_keeps_the_other_ticket(tmp_path):
+    first, second = redacted_item(5, 4.12), redacted_item(9, 3.77)
+    both = parse_gitleaks_findings(write_json(tmp_path / "a.json", [first, second]))
+    only_second = parse_gitleaks_findings(
+        write_json(tmp_path / "b.json", [redacted_item(9, 3.77)])
+    )
+    only_first = parse_gitleaks_findings(
+        write_json(tmp_path / "c.json", [redacted_item(5, 4.12)])
+    )
+    assert keys(only_second) == [keys(both)[1]]
+    assert keys(only_first) == [keys(both)[0]]
+    assert keys(only_second) != [keys(both)[0]]
+
+
+def test_redacted_report_without_entropy_still_parses(tmp_path):
+    item = redacted_item(5, 4.12)
+    del item["Entropy"]
+    assert len(parse_gitleaks_findings(write_json(tmp_path / "n.json", [item]))) == 1
 
 
 def test_identical_findings_in_one_report_get_distinct_stable_keys(tmp_path):

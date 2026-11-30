@@ -174,12 +174,50 @@ def test_result_fields(tmp_path):
     doc = sarif.export_sarif(root, tmp_path / "out.sarif", excluded=set())
     result = doc["runs"][0]["results"][0]
     assert result["level"] == "error"
-    assert result["ruleId"] == "config/app.cfg:generic-api-key:7"
+    assert result["ruleId"] == "generic-api-key"  # rule, not the line fingerprint
     uri = result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
     assert uri == "config/app.cfg"
     key = result["partialFingerprints"][sarif.FINGERPRINT_NAME]
     assert len(key) == 64
     assert "synthetic-not-a-secret" not in json.dumps(doc)
+
+
+def test_rule_id_is_stable_across_line_shifts():
+    def findings(line):
+        return [
+            {
+                "name": "leak",
+                "severity": "high",
+                "_tool": "gitleaks",
+                "_rule": "aws-access-token",
+                "external_id": f"f.py:aws-access-token:{line}",
+                "_dedup_key": "k1",
+            },
+            {
+                "name": "unused",
+                "severity": "low",
+                "_tool": "unused_deps",
+                "_rule": "vulture-unused_imports",
+                "external_id": f"vulture-unused_imports-hash{line}",
+                "_dedup_key": "k2",
+            },
+        ]
+
+    def rule_ids(line):
+        doc = sarif.build_sarif(findings(line), set(), excluded=set())
+        return [
+            (
+                r["tool"]["driver"]["name"],
+                [x["id"] for x in r["tool"]["driver"]["rules"]],
+            )
+            for r in doc["runs"]
+        ]
+
+    assert rule_ids(3) == rule_ids(40)
+    assert rule_ids(3) == [
+        ("gitleaks", ["aws-access-token"]),
+        ("unused_deps", ["vulture-unused_imports"]),
+    ]
 
 
 def test_levels():

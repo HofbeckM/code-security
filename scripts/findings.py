@@ -564,6 +564,14 @@ def _number_duplicate_findings(findings: list[dict]) -> list[dict]:
     return findings
 
 
+def _entropy_of(item: dict) -> float | None:
+    """Entropy reported by Gitleaks for the secret (None if missing)."""
+    try:
+        return float(item["Entropy"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def parse_gitleaks_findings(report_path: Path) -> list[dict]:
     """Parses a Gitleaks JSON report."""
     with open(report_path, encoding="utf-8") as f:
@@ -587,7 +595,7 @@ def parse_gitleaks_findings(report_path: Path) -> list[dict]:
         dedup = gitleaks_key(
             rule_id,
             file_path,
-            str(item.get("Secret") or ""),
+            _entropy_of(item),
             redact_secret(item),
         )
         legacy = legacy_key("gitleaks", fingerprint or rule_id, file_path, line)
@@ -610,6 +618,7 @@ def parse_gitleaks_findings(report_path: Path) -> list[dict]:
                 "data": f"Rule: {rule_id}\nFile: {file_path}\nLine: {line}",
                 "refs": ["https://cwe.mitre.org/data/definitions/798.html"],
                 "external_id": fingerprint or f"gitleaks-{rule_id}-{line}",
+                "_rule": rule_id,
                 "_dedup_key": dedup,
                 "_alias_keys": alias_list(dedup, legacy),
                 "_tool": "gitleaks",
@@ -735,6 +744,7 @@ def parse_depcheck_findings(data: dict) -> list[dict]:
                     ),
                     "refs": [],
                     "external_id": f"depcheck-unused-{_short_hash(item)}",
+                    "_rule": "depcheck-unused",
                     **identity,
                     "_tool": "unused_deps",
                     "_file": project_dir,
@@ -760,6 +770,7 @@ def parse_depcheck_findings(data: dict) -> list[dict]:
                     ),
                     "refs": [],
                     "external_id": f"depcheck-missing-{_short_hash(item)}",
+                    "_rule": "depcheck-missing",
                     **identity,
                     "_tool": "unused_deps",
                     "_file": project_dir,
@@ -811,6 +822,7 @@ def parse_unused_deps_findings(report_path: Path) -> list[dict]:
                 "data": f"Category: missing_dep\nDetail: {item}",
                 "refs": [],
                 "external_id": f"unused-deps-missing-{_short_hash(item)}",
+                "_rule": "unused-deps-missing",
                 **identity,
                 "_tool": "unused_deps",
                 "_file": item,
@@ -831,6 +843,7 @@ def parse_unused_deps_findings(report_path: Path) -> list[dict]:
                 "data": f"Category: unused_dep\nDetail: {item}",
                 "refs": [],
                 "external_id": f"unused-deps-unused-{_short_hash(item)}",
+                "_rule": "unused-deps-unused",
                 **identity,
                 "_tool": "unused_deps",
                 "_file": item,
@@ -876,6 +889,7 @@ def parse_unused_deps_findings(report_path: Path) -> list[dict]:
                     "data": f"Category: {category}\nFile: {file_path}\nLine: {line}",
                     "refs": [],
                     "external_id": f"vulture-{category}-{_short_hash(item)}",
+                    "_rule": f"vulture-{category}",
                     **identity,
                     "_tool": "unused_deps",
                     "_file": file_path,

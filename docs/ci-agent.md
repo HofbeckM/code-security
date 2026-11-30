@@ -88,6 +88,16 @@ The agent's own credentials (its registration in `/run/azp-agent`, a tmpfs) can 
 jobs of the same container, which is one more reason to run only trusted pipelines on a
 given agent.
 
+**Accepted limit: the agent's credentials are readable for jobs.** A job runs as the same
+user as the agent process and can read the registration data of its own agent. This is
+accepted for these conditions, which are all required:
+
+- The registration is short-lived: keep `AZP_ONCE=true` so that every job gets a fresh
+  registration and the container starts clean, and use a token that expires soon.
+- No pull requests from forks run on the pool (see "Rules for the local agent").
+- The agent sits in its own network (`ci-agent-net`) and holds no tracker write credentials,
+  no `NVD_API_KEY` and no cloud credentials; pull request jobs run on a separate agent and pool.
+
 ### Pull request and main agents
 
 A job can do anything its user can do while it runs, but must not change what a later job

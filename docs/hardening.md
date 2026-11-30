@@ -39,6 +39,10 @@
   Dependency-Check data in `dependency_check_data`. A volume that an earlier run filled as
   another user keeps its owner: with a changed `SCANNER_UID` remove that volume once (or
   `chown` its content), the databases are downloaded again.
+  Volume ownership is decided when the volume is first filled: check with
+  `docker run --rm -v <volume>:/d alpine ls -ln /d` which UID owns it, and remove it after
+  changing `SCANNER_UID`/`SCANNER_GID` (never remove volumes whose data you cannot download
+  again).
 - Registry credentials for image scans are mounted at `/scanner/.docker` (`DOCKER_CONFIG`).
 - `DOCKER_GID` must be the group id of the Docker socket (`getent group docker`), otherwise
   Trivy image scans cannot reach the daemon.

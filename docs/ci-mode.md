@@ -164,3 +164,16 @@ scanned: it must be valid JSON of exactly this shape, version 1, for the same `-
 (at most 16 MiB). Anything else ends the run with exit code 1 - it is never read as "nothing
 accepted". The option is refused with `--ci`. See [pipelines.md](pipelines.md) for how the
 templates pass the file on.
+
+## DefectDojo read access has a limit
+
+The open source edition of DefectDojo has no role that can only read: a user that can read
+risk acceptances can usually also write, and the "Reader" role is not enforced the same way
+as in the commercial edition. `DEFECTDOJO_READ_API_KEY` is therefore a convenience for local
+runs, not a security boundary. The client of `--ci-pr` only sends GET requests, but a key
+that is exposed to a pull request job is still a key of a DefectDojo user. For pipelines use
+the file route above (`--accepted-keys-file`): the main run exports the accepted risks and
+the pull request job needs no DefectDojo key at all. Use `DEFECTDOJO_READ_API_KEY` only on a
+machine you trust, with a dedicated user that has access to the one product it needs.
+
+Other limits are collected in [known-limitations.md](known-limitations.md).

@@ -287,6 +287,55 @@ def test_an_allow_marker_that_was_already_there_is_not_blamed_on_the_pr(env):
     assert scan._ci_exit_code(results) == 0
 
 
+def _commit_files(env, files: dict[str, str], base: str = "main") -> None:
+    env.git.git("checkout", "-q", "-b", "pr", base)
+    for name, text in files.items():
+        (env.git.path / name).write_text(text, encoding="utf-8")
+    env.git.git("add", "-A")
+    env.git.git("commit", "-q", "-m", "test: change")
+
+
+@pytest.mark.parametrize("attribute", ["-diff", "binary", "diff=nothing"])
+def test_gitattributes_of_the_pull_request_cannot_hide_a_marker(env, attribute):
+    _commit_files(
+        env,
+        {".gitattributes": f"*.py {attribute}\n", "extra.py": "x = 1  # nosec\n"},
+    )
+
+    found = baseline_gate.find_inline_allow_findings(
+        env.git.path, env.git.commit_of("main")
+    )
+
+    assert [(f["_file"], f["_line"]) for f in found] == [("extra.py", 1)]
+
+
+def test_an_added_line_starting_with_plus_signs_is_still_checked(env):
+    _commit_files(env, {"extra.txt": "first\n++ x = 1  # nosec\n+++ y = 2  # nosec\n"})
+
+    found = baseline_gate.find_inline_allow_findings(
+        env.git.path, env.git.commit_of("main")
+    )
+
+    assert sorted((f["_file"], f["_line"]) for f in found) == [
+        ("extra.txt", 2),
+        ("extra.txt", 3),
+    ]
+
+
+def test_a_removed_line_starting_with_dashes_does_not_shift_the_parser(env):
+    env.git.git("checkout", "-q", "main")
+    (env.git.path / "extra.txt").write_text("-- a\n--- b\nkeep\n", encoding="utf-8")
+    env.git.git("add", "-A")
+    env.git.git("commit", "-q", "-m", "test: base file")
+    _commit_files(env, {"extra.txt": "keep\nz = 1  # nosec\n"}, base="main")
+
+    found = baseline_gate.find_inline_allow_findings(
+        env.git.path, env.git.commit_of("main")
+    )
+
+    assert [(f["_file"], f["_line"]) for f in found] == [("extra.txt", 2)]
+
+
 def test_a_marker_in_an_uncommitted_file_counts(env):
     env.git.checkout("main")
     (env.git.path / "new_module.py").write_text("x = 1  # nosec\n", encoding="utf-8")

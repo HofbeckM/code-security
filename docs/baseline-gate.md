@@ -79,8 +79,9 @@ Compared like any other tool, by the identity key (rule, file, Sonar line hash).
 
 ## Limits
 
-- Gitleaks reports container paths (`/scan/<project>/...`); the key contains them, which
-  is why the base is scanned under the same project name, one scan after the other.
+- Gitleaks reports the scanned path (`/scan/<project>/...` in the container, a host path
+  natively). The parser keeps only the repository-relative part, so the key does not depend
+  on the executor or the project folder. Keys of older tickets are kept as alias keys.
 - Two findings of one tool with the same rule and file are paired as "changed", so
   swapping one finding for another of the same rule in the same file is not seen as new.
 - Findings of tools that fail on the base are not compared (warning only).

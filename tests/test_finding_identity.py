@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from scripts import finding_identity as ident
+from scripts import findings as findings_module
 from scripts.config_manager import DefectDojoSettings, GitHubIssuesSettings
 from scripts.findings import (
     generate_dedup_key,
@@ -141,6 +142,36 @@ def test_gitleaks_key_survives_line_shift_and_hides_secret(tmp_path):
         write_json(tmp_path / "other.json", [gitleaks_item(5, entropy=3.1)])
     )
     assert keys(other) != keys(base)
+
+
+def _gitleaks_in(tmp_path, file_path):
+    item = {**redacted_item(5, 4.2), "File": file_path}
+    return parse_gitleaks_findings(write_json(tmp_path / "g.json", [item]))[0]
+
+
+def test_gitleaks_key_is_the_same_for_docker_and_native_paths(tmp_path):
+    docker_style = _gitleaks_in(tmp_path, "/scan/project-a/app/settings.py")
+    other_project = _gitleaks_in(tmp_path, "/scan/project-b/app/settings.py")
+    native = _gitleaks_in(
+        tmp_path, f"{findings_module._NATIVE_REPOS_DIR}/p/app/settings.py"
+    )
+
+    assert docker_style["_file"] == "app/settings.py"
+    assert native["_file"] == "app/settings.py"
+    assert keys([docker_style]) == keys([other_project]) == keys([native])
+
+
+def test_gitleaks_keys_of_tickets_with_the_container_path_stay_reachable(tmp_path):
+    new = _gitleaks_in(tmp_path, "/scan/project-a/app/settings.py")
+    old_key = ident.gitleaks_key(
+        "generic-api-key",
+        "/scan/project-a/app/settings.py",
+        4.2,
+        findings_module.redact_secret(redacted_item(5, 4.2) | {"File": "x"}),
+    )
+
+    assert old_key != new["_dedup_key"]
+    assert old_key in new["_alias_keys"]
 
 
 def test_gitleaks_key_does_not_contain_a_secret_hash():

@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import dotenv
@@ -66,6 +67,39 @@ def test_default_sonar_scanner_image_is_pinned():
     assert PINNED.search(docker.SONAR_SCANNER_IMAGE)
 
 
+def _sonar_scanner_image_with_env(value: str | None) -> str:
+    """The image the module resolves in a fresh interpreter."""
+    env = {k: v for k, v in os.environ.items() if k != "SONAR_SCANNER_IMAGE"}
+    if value is not None:
+        env["SONAR_SCANNER_IMAGE"] = value
+    code = "from scripts.executors import docker; print(docker.SONAR_SCANNER_IMAGE)"
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_an_empty_sonar_scanner_image_falls_back_to_the_pinned_default(value):
+    assert PINNED.search(_sonar_scanner_image_with_env(value))
+
+
+def test_a_configured_sonar_scanner_image_is_used():
+    assert _sonar_scanner_image_with_env("example/scanner:1") == "example/scanner:1"
+
+
+def test_compose_does_not_replace_the_pinned_sonar_scanner_default():
+    text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    match = re.search(r"^\s*SONAR_SCANNER_IMAGE:\s*(\S+)", text, re.MULTILINE)
+    assert match
+    assert match.group(1) == "${SONAR_SCANNER_IMAGE:-}"
+
+
 # --------------------------------------------------------------------------
 # Unprivileged scanner containers, read-only source tree
 # --------------------------------------------------------------------------
@@ -81,7 +115,9 @@ def test_scanner_images_do_not_end_as_root(dockerfile):
 
 def _service_block(name: str) -> str:
     text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    match = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  \S|^\S)", text, re.M | re.S)
+    match = re.search(
+        rf"^  {re.escape(name)}:\n(.*?)(?=^  \S|^\S)", text, re.MULTILINE | re.DOTALL
+    )
     assert match, name
     return match.group(1)
 
@@ -170,7 +206,23 @@ done
 """
 
 
-def test_dependency_check_wrapper_keeps_the_nvd_key_out_of_argv_and_log(tmp_path):
+BUSYBOX_MKTEMP = """#!/bin/sh
+# Like the BusyBox applet of the Dependency-Check image: the template must end
+# in XXXXXX, otherwise "Invalid argument".
+for last; do :; done
+case "$last" in
+  *XXXXXX) exec /usr/bin/mktemp "$@" ;;
+  *) echo "mktemp: : Invalid argument" >&2; exit 1 ;;
+esac
+"""
+BROKEN_MKTEMP = """#!/bin/sh
+echo "mktemp: read-only file system" >&2
+exit 1
+"""
+
+
+def run_dc_wrapper(tmp_path: Path, mktemp: str | None):
+    """Runs the wrapper with a stub scanner; returns (result, stub log path)."""
     stub = tmp_path / "dependency-check.sh"
     stub.write_text(DC_STUB, encoding="utf-8")
     stub.chmod(0o755)
@@ -183,8 +235,15 @@ def test_dependency_check_wrapper_keeps_the_nvd_key_out_of_argv_and_log(tmp_path
     wrapper = tmp_path / "run-scan.sh"
     wrapper.write_text(script, encoding="utf-8")
     (tmp_path / "scan" / "demo").mkdir(parents=True)
+    path = os.environ["PATH"]
+    if mktemp is not None:
+        (tmp_path / "bin").mkdir()
+        shim = tmp_path / "bin" / "mktemp"
+        shim.write_text(mktemp, encoding="utf-8")
+        shim.chmod(0o755)
+        path = f"{tmp_path / 'bin'}:{path}"
     env = {
-        "PATH": os.environ["PATH"],
+        "PATH": path,
         "NVD_API_KEY": NVD_KEY,
         "DC_SCAN_PATH": str(tmp_path / "scan" / "demo"),
         "DC_OUT_DIR": str(tmp_path / "out"),
@@ -192,19 +251,36 @@ def test_dependency_check_wrapper_keeps_the_nvd_key_out_of_argv_and_log(tmp_path
         "STUB_MODE": str(tmp_path / "mode"),
         "STUB_PATH": str(tmp_path / "path"),
     }
-    result = subprocess.run(
+    return subprocess.run(
         ["sh", str(wrapper), "demo", "report.json"],
         env=env,
         capture_output=True,
         text=True,
         check=False,
     )
+
+
+@pytest.mark.parametrize("mktemp", [None, BUSYBOX_MKTEMP])
+def test_dependency_check_wrapper_keeps_the_nvd_key_out_of_argv_and_log(
+    tmp_path, mktemp
+):
+    result = run_dc_wrapper(tmp_path, mktemp)
+
     assert result.returncode == 0, result.stderr
     assert NVD_KEY not in result.stdout + result.stderr
     assert "ARGS:" in result.stdout and "--propertyfile" in result.stdout
     assert f"nvd.api.key={NVD_KEY}" in (tmp_path / "copy").read_text(encoding="utf-8")
     assert (tmp_path / "mode").read_text(encoding="utf-8").strip() == "600"
     assert not Path((tmp_path / "path").read_text(encoding="utf-8").strip()).exists()
+
+
+def test_dependency_check_wrapper_fails_closed_without_a_property_file(tmp_path):
+    result = run_dc_wrapper(tmp_path, BROKEN_MKTEMP)
+
+    assert result.returncode != 0
+    assert "ERROR" in result.stderr and "property file" in result.stderr
+    assert NVD_KEY not in result.stdout + result.stderr
+    assert "ARGS:" not in result.stdout  # the scanner never started
 
 
 # --------------------------------------------------------------------------
@@ -230,3 +306,16 @@ def test_late_load_dotenv_does_not_restore_write_credentials(monkeypatch, tmp_pa
     assert not any(os.environ.get(n) for n in ci_workspace.WRITE_CREDENTIALS)
     assert os.environ["HARMLESS_SETTING"] == "kept"
     monkeypatch.delenv("HARMLESS_SETTING")
+
+
+# --------------------------------------------------------------------------
+# CI: the container based end-to-end tests stay out of the normal test run
+# --------------------------------------------------------------------------
+
+
+def test_the_ci_test_step_deselects_the_end_to_end_tests():
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    steps = [line for line in text.splitlines() if "pytest" in line and "run:" in line]
+    assert steps
+    for line in steps:
+        assert '-m "not e2e"' in line

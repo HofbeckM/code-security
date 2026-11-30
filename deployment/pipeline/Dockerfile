@@ -7,13 +7,13 @@
 # only the client - no dockerd, containerd or runc.
 # CVE reports for this tag only affect the build stage: only this one binary
 # ends up in the final image, no package of this base image.
-FROM docker:29-cli AS docker-cli
+FROM docker:29-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
 
 # Python environment exactly per uv.lock (pyproject.toml is the source of
 # truth). uv is only needed in this stage; only the finished venv ends up in
 # the final image. Extra "scanners": pip-check-reqs and vulture for the
 # unused_deps scan.
-FROM python:3.12-slim AS python-deps
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS python-deps
 
 ARG UV_VERSION=0.13.10
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
@@ -29,7 +29,7 @@ RUN update-ca-certificates \
     && pip install --no-cache-dir "uv==${UV_VERSION}" \
     && uv sync --frozen --no-dev --extra scanners --no-cache
 
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL maintainer="DevSecOps Team"
 LABEL description="Pipeline orchestrator for security scans"

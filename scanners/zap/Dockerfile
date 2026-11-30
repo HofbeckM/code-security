@@ -2,7 +2,7 @@
 # OWASP ZAP DAST Scanner Container
 # =============================================================================
 # 2.15.0 is based on Debian 11, whose packages were removed from the security pool.
-FROM zaproxy/zap-stable:20260807
+FROM zaproxy/zap-stable:20260807@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef
 
 LABEL maintainer="DevSecOps Team"
 LABEL description="OWASP ZAP for dynamic application security testing"

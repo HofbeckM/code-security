@@ -14,19 +14,6 @@
       [
         "docker",
         "exec",
-        "-u",
-        "0",
-        "trivy_scanner",
-        "sh",
-        "-c",
-        "mkdir -p '/reports/demo/trivy' '/reports/demo/trivy_images' && chmod a+rwX '/reports/demo/trivy' '/reports/demo/trivy_images'"
-      ],
-      30
-    ],
-    [
-      [
-        "docker",
-        "exec",
         "trivy_scanner",
         "trivy",
         "fs",
@@ -72,8 +59,6 @@
       [
         "docker",
         "exec",
-        "-u",
-        "0",
         "trivy_scanner",
         "rm",
         "-rf",
@@ -120,19 +105,6 @@
       [
         "docker",
         "exec",
-        "-u",
-        "0",
-        "dependency_check_scanner",
-        "sh",
-        "-c",
-        "mkdir -p '/reports/demo' && chmod a+rwX '/reports/demo'"
-      ],
-      30
-    ],
-    [
-      [
-        "docker",
-        "exec",
         "dependency_check_scanner",
         "/scanner/run-scan.sh",
         "demo",
@@ -151,17 +123,6 @@
         "gitleaks_scanner"
       ],
       10
-    ],
-    [
-      [
-        "docker",
-        "exec",
-        "gitleaks_scanner",
-        "mkdir",
-        "-p",
-        "/reports/demo/gitleaks"
-      ],
-      600
     ],
     [
       [
@@ -197,19 +158,6 @@
       [
         "docker",
         "exec",
-        "-u",
-        "0",
-        "zap_scanner",
-        "sh",
-        "-c",
-        "mkdir -p '/zap/reports/demo/zap' && chmod a+rwX '/zap/reports/demo/zap'"
-      ],
-      30
-    ],
-    [
-      [
-        "docker",
-        "exec",
         "-e",
         "ZAP_HOST=localhost",
         "-e",
@@ -235,12 +183,14 @@
         "--network",
         "devsecops-net",
         "-v",
-        "/host/project/repos/demo:/usr/src",
-        "sonarsource/sonar-scanner-cli",
+        "/host/project/repos/demo:/usr/src:ro",
+        "-e",
+        "SONAR_TOKEN",
+        "sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84",
         "-Dsonar.projectKey=demo",
         "-Dsonar.projectName=demo",
         "-Dsonar.host.url=http://sonarqube:9000",
-        "-Dsonar.token=synthetic-token",
+        "-Dsonar.working.directory=/tmp/.scannerwork",
         "-Dsonar.sources=.",
         "-Dsonar.tests="
       ],

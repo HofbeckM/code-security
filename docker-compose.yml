@@ -38,7 +38,7 @@ services:
 
   # PostgreSQL for SonarQube
   db:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     container_name: sonarqube_db
     profiles:
       - sonarqube
@@ -58,7 +58,7 @@ services:
 
   # PostgreSQL for Faraday
   faraday-db:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     container_name: faraday_db
     profiles:
       - faraday
@@ -138,7 +138,7 @@ services:
   # and the redis:// URL scheme stay because Faraday expects them; the
   # aliases keep older configurations (e.g. Faraday's server.ini) valid.
   valkey:
-    image: valkey/valkey:9.1-alpine
+    image: valkey/valkey:9.1-alpine@sha256:56729e68bdda139cbd3f6a2538683dc3523325fc5711ea1a379938f1b37893f0
     container_name: valkey
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is not set - see .env.example}
@@ -237,16 +237,22 @@ services:
       dockerfile: Dockerfile
     image: ${IMAGE_PREFIX:-codeanalytics}/trivy-scanner:${IMAGE_TAG:-latest}
     container_name: trivy_scanner
+    # Unprivileged (SCANNER_UID/SCANNER_GID, see docs/hardening.md). The
+    # socket group lets the user reach the Docker daemon for image scans.
+    user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"
+    group_add:
+      - "${DOCKER_GID:-999}"
     environment:
       TRIVY_SEVERITY: ${TRIVY_SEVERITY:-CRITICAL,HIGH,MEDIUM}
     volumes:
       - ./reports:/reports
       - ./repos:/scan:ro
-      - trivy_cache:/root/.cache/trivy
+      - trivy_cache_scanner:/cache/trivy
+      # Accepted risk (R14, docs/hardening.md): the socket is the full Docker API.
       - /var/run/docker.sock:/var/run/docker.sock:ro
       # Credentials for private registries (dhi.io, registry.example.com)
       # during image scans - config.json is gitignored, see deployment/trivy/README.md
-      - ./deployment/trivy/docker:/root/.docker:ro
+      - ./deployment/trivy/docker:/scanner/.docker:ro
     networks:
       - devsecops-net
     entrypoint: ["tail", "-f", "/dev/null"]
@@ -263,6 +269,7 @@ services:
       dockerfile: ./scanners/osv/Dockerfile
     image: ${IMAGE_PREFIX:-codeanalytics}/osv-scanner:${IMAGE_TAG:-latest}
     container_name: osv_scanner
+    user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"
     # Deliberately built locally instead of ghcr.io/google/osv-scanner: the
     # upstream image runs as root and carries 58 CVEs (1 critical + 5 high in
     # stdlib alone, plus git/expat/c-ares). Our build gets down to 13
@@ -329,6 +336,9 @@ services:
       dockerfile: Dockerfile
     image: ${IMAGE_PREFIX:-codeanalytics}/gitleaks-scanner:${IMAGE_TAG:-latest}
     container_name: gitleaks_scanner
+    user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"
+    environment:
+      GITLEAKS_CONFIG: /config/gitleaks.toml
     volumes:
       - ./reports:/reports
       - ./repos:/scan:ro
@@ -431,6 +441,7 @@ services:
       - ./reports:/reports
       - ./config:/workspace/config:ro
       - ./repos:/repos
+      # Accepted risk (R14, docs/hardening.md): the socket is the full Docker API.
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
       - devsecops-net
@@ -529,7 +540,7 @@ services:
   # ============================================================================
 
   registry:
-    image: registry:2
+    image: registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
     container_name: local_registry
     volumes:
       - registry_data:/var/lib/registry
@@ -586,7 +597,7 @@ volumes:
     driver: local
 
   # Scanner Caches
-  trivy_cache:
+  trivy_cache_scanner:
     driver: local
   dependency_check_data:
     driver: local

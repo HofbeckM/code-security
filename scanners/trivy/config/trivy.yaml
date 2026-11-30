@@ -50,7 +50,7 @@ format: json
 
 # Cache
 cache:
-  dir: /root/.cache/trivy
+  dir: /cache/trivy
 
 # Timeout
 timeout: 10m

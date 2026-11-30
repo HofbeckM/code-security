@@ -12,7 +12,7 @@
 # =============================================================================
 
 # --- Python environment from uv.lock (uv itself stays in this stage) ---------
-FROM python:3.12-slim AS python-deps
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS python-deps
 
 ARG UV_VERSION=0.13.10
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
@@ -29,7 +29,7 @@ RUN update-ca-certificates \
     && uv sync --frozen --no-dev --extra mcp --no-cache
 
 # --- Runtime image -------------------------------------------------------------
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 COPY deployment/certs/ /usr/local/share/ca-certificates/
 RUN update-ca-certificates \

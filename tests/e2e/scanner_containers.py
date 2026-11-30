@@ -1,17 +1,17 @@
 """Real scanner containers shared by the end-to-end tests.
 
 Starts three throwaway containers under the names the Docker executor expects
-(``trivy_scanner``, ``osv_scanner``, ``gitleaks_scanner``) from the upstream
-scanner images, on a shared repos/reports folder pair, and removes them
-afterwards. Refuses to run if containers of these names already exist. The
-vulnerability databases are downloaded once into named volumes
-(``scanner-e2e-*``) and reused.
+(``trivy_scanner``, ``osv_scanner``, ``gitleaks_scanner``) on a shared
+repos/reports folder pair and removes them afterwards. Refuses to run if
+containers of these names already exist. The vulnerability databases are
+downloaded once into named volumes (``scanner-e2e-*``) and reused.
 
-The default images are pinned by digest: Trivy and Gitleaks use the digests
-of the project's own Dockerfiles, OSV-Scanner a fixed upstream release (the
-project builds its OSV image from source). Environment: ``E2E_TRIVY_IMAGE``,
-``E2E_OSV_IMAGE``, ``E2E_GITLEAKS_IMAGE`` select other images (for example
-the hardened images built from ``scanners/``).
+The default images are the project's own hardened images, built from
+``scanners/*/Dockerfile`` (the layer cache makes later runs quick) and started
+as UID/GID 1000 like docker-compose.yml does; the caches are the writable
+volumes of those images. Environment: ``E2E_TRIVY_IMAGE``, ``E2E_OSV_IMAGE``,
+``E2E_GITLEAKS_IMAGE`` select other images with the same layout;
+``E2E_UPSTREAM_IMAGES=1`` runs the pinned upstream images as root instead.
 """
 
 import os
@@ -31,6 +31,31 @@ OSV_IMAGE = (
 )
 
 
+SCANNERS = {
+    # container name: (scanner folder, build context relative to the root)
+    "trivy_scanner": ("trivy", "scanners/trivy"),
+    "osv_scanner": ("osv", "."),
+    "gitleaks_scanner": ("gitleaks", "scanners/gitleaks"),
+}
+UPSTREAM = os.getenv("E2E_UPSTREAM_IMAGES") == "1"
+SCANNER_USER = "1000:1000"
+IMAGE_VARIABLES = {
+    "trivy_scanner": "E2E_TRIVY_IMAGE",
+    "osv_scanner": "E2E_OSV_IMAGE",
+    "gitleaks_scanner": "E2E_GITLEAKS_IMAGE",
+}
+# volume and mount point of the database caches (hardened images, UID 1000)
+CACHES = {
+    "trivy_scanner": ("scanner-e2e-trivy-cache-uid1000", "/cache/trivy"),
+    "osv_scanner": ("scanner-e2e-osv-cache-uid1000", "/cache/osv-scanner"),
+}
+# the upstream images keep their caches below the home of root
+UPSTREAM_CACHES = {
+    "trivy_scanner": ("scanner-e2e-trivy-cache", "/root/.cache/trivy"),
+    "osv_scanner": ("scanner-e2e-osv-cache", "/root/.cache/osv-scanner"),
+}
+
+
 def pinned_base_image(scanner: str) -> str:
     """The ``FROM`` image (with digest) of a scanner Dockerfile of the project."""
     text = (ROOT / "scanners" / scanner / "Dockerfile").read_text(encoding="utf-8")
@@ -39,21 +64,27 @@ def pinned_base_image(scanner: str) -> str:
     return match.group(1)
 
 
-IMAGES = {
-    "trivy_scanner": os.getenv("E2E_TRIVY_IMAGE") or pinned_base_image("trivy"),
-    "osv_scanner": os.getenv("E2E_OSV_IMAGE") or OSV_IMAGE,
-    "gitleaks_scanner": os.getenv("E2E_GITLEAKS_IMAGE")
-    or pinned_base_image("gitleaks"),
-}
-CACHES = {
-    "trivy_scanner": ("scanner-e2e-trivy-cache", "/root/.cache/trivy"),
-    "osv_scanner": ("scanner-e2e-osv-cache", "/root/.cache/osv-scanner"),
-}
+def image_for(name: str) -> str:
+    """Image of a scanner container: override, upstream or the project's own."""
+    override = os.getenv(IMAGE_VARIABLES[name])
+    if override:
+        return override
+    scanner, context = SCANNERS[name]
+    if UPSTREAM:
+        return OSV_IMAGE if name == "osv_scanner" else pinned_base_image(scanner)
+    tag = f"codeanalytics-e2e/{scanner}:local"
+    docker("build", "-q", "-f", f"scanners/{scanner}/Dockerfile", "-t", tag, context)
+    return tag
 
 
 def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["docker", *args], capture_output=True, text=True, check=check, timeout=900
+        ["docker", *args],
+        capture_output=True,
+        text=True,
+        check=check,
+        timeout=900,
+        cwd=ROOT,
     )
 
 
@@ -74,24 +105,28 @@ def scanner_workspace(root: Path) -> Iterator[SimpleNamespace]:
     reports.mkdir(mode=0o777)
     reports.chmod(0o777)
     taken = [
-        name for name in IMAGES if docker("inspect", name, check=False).returncode == 0
+        name
+        for name in SCANNERS
+        if docker("inspect", name, check=False).returncode == 0
     ]
     if taken:
         pytest.fail(f"containers already exist (stop them first): {taken}")
     try:
-        for name, image in IMAGES.items():
-            cache = CACHES.get(name)
+        caches = UPSTREAM_CACHES if UPSTREAM else CACHES
+        for name in SCANNERS:
+            cache = caches.get(name)
             volumes = ["-v", f"{cache[0]}:{cache[1]}"] if cache else []
+            user = [] if UPSTREAM else ["--user", SCANNER_USER]
             docker(
-                "run", "-d", "--name", name, "--entrypoint", "tail",
+                "run", "-d", "--name", name, "--entrypoint", "tail", *user,
                 "-v", f"{reports}:/reports", "-v", f"{repos}:/scan:ro",
-                *volumes, image, "-f", "/dev/null",
+                *volumes, image_for(name), "-f", "/dev/null",
             )  # fmt: skip
         # database once, so that the frozen base scan finds one
         docker("exec", "trivy_scanner", "trivy", "image", "--download-db-only")
         yield SimpleNamespace(repos=repos, reports=reports)
     finally:
-        for name in IMAGES:
+        for name in SCANNERS:
             if name == "trivy_scanner":
                 docker("exec", name, "sh", "-c", "rm -rf /reports/*", check=False)
             docker("rm", "-f", name, check=False)

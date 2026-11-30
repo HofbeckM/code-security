@@ -278,6 +278,9 @@ services:
     volumes:
       - ./reports:/reports
       - ./repos:/scan:ro
+      # Offline vulnerability database (XDG_CACHE_HOME=/cache in the image),
+      # writable for any SCANNER_UID.
+      - osv_cache_scanner:/cache/osv-scanner
       # Corporate root CAs at runtime (see deployment/certs/README.md).
       # In addition to the system bundle, Go reads every file in SSL_CERT_DIR,
       # so this works without rebuilding the image. Without the CAs the lookup
@@ -308,6 +311,9 @@ services:
     container_name: dependency_check_scanner
     profiles:
       - dependency-check
+    # Unprivileged like the other scanners; the NVD cache directory in the image
+    # is writable for any SCANNER_UID (docs/hardening.md).
+    user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"
     environment:
       # With an API key the fast NVD REST API is used (the key is free:
       # https://nvd.nist.gov/developers/request-an-api-key). Without a key the
@@ -359,6 +365,10 @@ services:
     container_name: zap_scanner
     profiles:
       - zap
+    # Unprivileged like the other scanners; ZAP's home (-dir /zap/home below) is
+    # writable for any SCANNER_UID. ./reports/<project>/zap is created by the
+    # host side, world-writable, like for the other scanners.
+    user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"
     environment:
       # Used by scanners/zap/scripts/zap_scan.py (run by scan.py via docker exec)
       ZAP_API_KEY: ${ZAP_API_KEY:-zap-api-key-placeholder}
@@ -374,6 +384,8 @@ services:
       - "0.0.0.0"
       - "-port"
       - "8080"
+      - "-dir"
+      - "/zap/home"
       - "-config"
       - "api.key=${ZAP_API_KEY:-zap-api-key-placeholder}"
       - "-config"
@@ -598,6 +610,8 @@ volumes:
 
   # Scanner Caches
   trivy_cache_scanner:
+    driver: local
+  osv_cache_scanner:
     driver: local
   dependency_check_data:
     driver: local

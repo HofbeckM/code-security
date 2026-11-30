@@ -40,6 +40,12 @@ COPY scanners/osv/config/ /scanner/config/
 
 RUN /osv-scanner --version
 
+# The offline vulnerability database (--offline-vulnerabilities) goes below
+# XDG_CACHE_HOME. The directory is world-writable so that a named volume mounted
+# there is writable for any SCANNER_UID the container is started with.
+ENV XDG_CACHE_HOME=/cache
+RUN mkdir -p /cache/osv-scanner && chmod 0777 /cache/osv-scanner
+
 WORKDIR /scanner
 USER osv
 

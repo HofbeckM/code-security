@@ -20,10 +20,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     jq \
     libbrotli1 \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /zap/reports && chown zap:zap /zap/reports
+    && mkdir -p /zap/reports /zap/home && chown zap:zap /zap/reports \
+    && chmod 0777 /zap/home
 
 # Copy custom scripts
 COPY scripts/ /zap/scripts/
+
+# ZAP keeps its home (settings, root CA, session) in /zap/home, which is
+# writable for any UID (docker-compose.yml runs ZAP as SCANNER_UID:SCANNER_GID,
+# and passes -dir /zap/home). HOME points there so that the Selenium cache and
+# the Java preferences of an arbitrary UID have a writable place too.
+ENV HOME=/zap/home
 
 USER zap
 

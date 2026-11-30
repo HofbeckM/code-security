@@ -67,6 +67,11 @@ COPY scanners/dependency-check/scripts/run-scan.sh /scanner/run-scan.sh
 # with CRLF, which makes the shell fail with "/bin/sh^M: not found".
 RUN sed -i 's/\r$//' /scanner/run-scan.sh && chmod 0755 /scanner/run-scan.sh
 
+# The NVD cache is world-writable so that a named volume mounted there is
+# writable for any SCANNER_UID the container is started with (docker-compose.yml
+# runs it as SCANNER_UID:SCANNER_GID like the other scanners).
+RUN chmod 0777 /usr/share/dependency-check/data
+
 USER dependencycheck
 WORKDIR /scanner
 

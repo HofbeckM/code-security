@@ -129,6 +129,40 @@ def test_scanner_services_run_as_scanner_user_with_read_only_repos(service):
     assert "./repos:/scan:ro" in block
 
 
+@pytest.mark.parametrize("service", ["dependency-check", "zap"])
+def test_dependency_check_and_zap_use_the_configurable_scanner_user(service):
+    assert 'user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"' in _service_block(
+        service
+    )
+
+
+def test_zap_keeps_its_home_in_a_directory_that_any_uid_can_write():
+    assert '- "-dir"\n      - "/zap/home"' in _service_block("zap")
+    text = (ROOT / "scanners" / "zap" / "Dockerfile").read_text(encoding="utf-8")
+    assert "chmod 0777 /zap/home" in text
+    assert "ENV HOME=/zap/home" in text
+
+
+@pytest.mark.parametrize(
+    ("scanner", "path"),
+    [
+        ("trivy", "/cache/trivy"),
+        ("osv", "/cache/osv-scanner"),
+        ("dependency-check", "/usr/share/dependency-check/data"),
+    ],
+)
+def test_database_caches_are_writable_for_any_uid(scanner, path):
+    text = (ROOT / "scanners" / scanner / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(rf"chmod 0777 .*{re.escape(path)}", text)
+
+
+def test_the_osv_cache_is_a_named_volume():
+    assert "osv_cache_scanner:/cache/osv-scanner" in _service_block("osv-scanner")
+    assert "XDG_CACHE_HOME=/cache" in (
+        ROOT / "scanners" / "osv" / "Dockerfile"
+    ).read_text(encoding="utf-8")
+
+
 # --------------------------------------------------------------------------
 # Sonar token: never in the argument list
 # --------------------------------------------------------------------------

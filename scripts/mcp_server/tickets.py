@@ -29,6 +29,7 @@ from scripts import quality_gate as gate_module
 from scripts import scan_runs
 from scripts.config_manager import ConfigManager, RepositoryConfig
 from scripts.findings import CVE_TOOLS
+from scripts.tool_filter import excluded_tools_from_env
 from scripts.trackers import Tracker, TrackerError
 from scripts.trackers.base import ACTIVE, STATUSES, SYNC_LABELS
 
@@ -56,10 +57,7 @@ logger = logging.getLogger("mcp-tickets")
 
 def excluded_tools() -> set[str]:
     """Tools whose findings are hidden from AI clients (MCP_EXCLUDED_TOOLS)."""
-    raw = os.getenv("MCP_EXCLUDED_TOOLS", "sonarqube").strip().lower()
-    if raw in ("", "none", "-"):
-        return set()
-    return {t.strip() for t in raw.split(",") if t.strip()}
+    return excluded_tools_from_env("MCP_EXCLUDED_TOOLS")
 
 
 def visible(item: dict) -> bool:

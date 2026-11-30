@@ -89,6 +89,13 @@ needs Docker on the runner.
   pull request job also gets `actions: read` to download the artifact of the main run.
 - The pull request job relies on the pull request being from the same repository; the secrets
   of the main job are not referenced there.
+- **No DefectDojo key in pull request jobs.** The open source edition of DefectDojo has no
+  real read-only role, so the pull request job reads the accepted risks from the file the main
+  job exports (`--accepted-keys-file`), see [ci-mode.md](ci-mode.md). The `DEFECTDOJO_READ_API_KEY`
+  option is meant for local use only.
+- **Cost.** The templates run on the minutes of the project that uses them (GitHub-hosted
+  runners or a Microsoft-hosted/self-hosted pool). The Azure templates are written for a
+  self-hosted pool, which costs no pipeline minutes; the agent runs on your own hardware.
 
 ## Not covered
 

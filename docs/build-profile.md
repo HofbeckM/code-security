@@ -55,9 +55,13 @@ author of the change. Therefore:
   `SONAR_TOKEN`, `DEFECTDOJO_*`, `FARADAY_*`, `GITHUB_*`, `NVD_API_KEY` and `AZP_*` never reach
   the build. Consequence: a private package feed whose credentials come from the environment
   does not work in the build; use a feed that the agent can read without secrets.
-* **Token only for `begin`/`end`.** The SonarQube token is handed to the `begin`/`end`
-  processes (and to `sonar-scanner` for `cli`) in their environment (`SONAR_TOKEN`), never as
-  an argument, and never to the build.
+* **Token only for `begin`/`end`.** The SonarQube token is never an argument and never reaches
+  the build. For `cli` it is in the environment (`SONAR_TOKEN`) of `sonar-scanner`. The .NET
+  scanner ignores `SONAR_TOKEN`, so for `dotnet` the `begin` step reads it from a settings file
+  (`/s:`, mode 0600, in a private temporary directory outside the checkout, deleted right after
+  `begin`); the `end` step runs with the token in its environment as well. The scanner keeps
+  what it needs between `begin` and `end` by itself (verified: the token is not found in the
+  checkout while the build runs).
 * **No shell**, no standard input, own process group.
 * **Time limit** (`timeout`, default 30 minutes). On expiry the whole process group is killed;
   leftover child processes are ended after a normal exit as well.

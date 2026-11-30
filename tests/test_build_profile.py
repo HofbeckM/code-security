@@ -259,6 +259,36 @@ def test_token_goes_to_begin_and_end_only_and_never_into_argv(stubs, repo_path):
         assert not others & set(block["env"])
 
 
+def test_begin_reads_the_token_from_a_private_temporary_settings_file(
+    stubs, repo_path, tmp_path
+):
+    seen = tmp_path / "settings-seen"
+    stubs.add(
+        "dotnet-sonarscanner",
+        'for a in "$@"; do case "$a" in /s:*) f="${a#/s:}"; '
+        f'cp "$f" "{seen}.xml"; stat -c %a "$f" > "{seen}.mode"; '
+        f'echo "$f" > "{seen}.path";; esac; done',
+    )
+    stubs.add("buildstub")
+
+    ok, _ = sonar(repo_path=repo_path, build_profile=dotnet())
+
+    assert ok
+    assert f'<Property Name="sonar.token">{TOKEN}</Property>' in (
+        tmp_path / "settings-seen.xml"
+    ).read_text(encoding="utf-8")
+    assert (tmp_path / "settings-seen.mode").read_text(
+        encoding="utf-8"
+    ).strip() == "600"
+    settings = Path(
+        (tmp_path / "settings-seen.path").read_text(encoding="utf-8").strip()
+    )
+    assert not settings.exists()  # removed after begin
+    assert repo_path.resolve() not in settings.parents  # not in the checkout
+    # only end carries no settings file argument
+    assert "/s:" not in stubs.blocks()[2]["call"]
+
+
 def test_failed_build_stops_the_run_without_end(stubs, repo_path):
     stubs.add("dotnet-sonarscanner")
     stubs.add("buildstub", "echo compile error; exit 3")

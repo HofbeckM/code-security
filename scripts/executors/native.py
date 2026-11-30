@@ -290,9 +290,10 @@ class NativeExecutor(Executor):
         """
         ``begin`` -> build command -> ``end`` of the SonarScanner for .NET.
 
-        Only begin and end get the token (in their environment, not in the
-        arguments); the build, which runs code of the scanned repository, does
-        not. A failed build ends the run without ``end``.
+        Only begin and end get the token (begin from a private settings file,
+        both also in their environment; never in the arguments). The build,
+        which runs code of the scanned repository, does not. A failed build
+        ends the run without ``end``.
         """
         scanner = shutil.which("dotnet-sonarscanner")
         if scanner is None:
@@ -306,16 +307,19 @@ class NativeExecutor(Executor):
             return False, str(exc)
         step_env = {**profiles.build_environment(), "SONAR_TOKEN": token}
         label = f"sonarqube-{repo_name}"
-        ok, output = run_cmd(
-            [
-                scanner,
-                *profiles.dotnet_begin_args(project_key, repo_name, host_url),
-            ],
-            f"{label}-begin",
-            timeout=timeout,
-            cwd=workdir,
-            env=step_env,
-        )
+        with profiles.dotnet_settings(token) as settings_file:
+            ok, output = run_cmd(
+                [
+                    scanner,
+                    *profiles.dotnet_begin_args(
+                        project_key, repo_name, host_url, settings_file
+                    ),
+                ],
+                f"{label}-begin",
+                timeout=timeout,
+                cwd=workdir,
+                env=step_env,
+            )
         if not ok:
             return False, output
         built, output = profiles.run_build(build_profile, repo_path)

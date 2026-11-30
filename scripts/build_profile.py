@@ -20,9 +20,11 @@ import shlex
 import signal
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from scripts.process_utils import redact
 from utils.helpers import setup_logging
@@ -270,16 +272,44 @@ def _log_result(ok: bool, output: str) -> None:
         logger.error("[build] > %s", redact(line[:_LOG_LINE_MAX]))
 
 
-def dotnet_begin_args(project_key: str, project_name: str, host_url: str) -> list[str]:
-    """Arguments of ``dotnet-sonarscanner begin``; the token comes from SONAR_TOKEN."""
+def dotnet_begin_args(
+    project_key: str, project_name: str, host_url: str, settings_file: Path
+) -> list[str]:
+    """
+    Arguments of ``dotnet-sonarscanner begin``.
+
+    The .NET scanner ignores SONAR_TOKEN in its environment, and a token given as
+    ``/d:sonar.token=`` would show up in the process list. It reads the token from
+    the settings file instead (``/s:``, see ``write_dotnet_settings``).
+    """
     return [
         "begin",
         f"/k:{project_key}",
         f"/n:{project_name}",
         f"/d:sonar.host.url={host_url}",
+        f"/s:{settings_file}",
     ]
 
 
 def dotnet_end_args() -> list[str]:
-    """Arguments of ``dotnet-sonarscanner end``; the token comes from SONAR_TOKEN."""
+    """Arguments of ``dotnet-sonarscanner end``; the scanner keeps the begin settings."""
     return ["end"]
+
+
+@contextmanager
+def dotnet_settings(token: str) -> Iterator[Path]:
+    """
+    Settings file holding the token for ``begin``; mode 0600, outside of the
+    checkout, removed when the block ends.
+    """
+    with tempfile.TemporaryDirectory(prefix="sonar-settings-") as directory:
+        path = Path(directory) / "SonarQube.Analysis.xml"
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(
+                '<SonarQubeAnalysisProperties xmlns="http://www.sonarsource.com/'
+                'msbuild/integration/2015/1">\n'
+                f'  <Property Name="sonar.token">{escape(token)}</Property>\n'
+                "</SonarQubeAnalysisProperties>\n"
+            )
+        yield path

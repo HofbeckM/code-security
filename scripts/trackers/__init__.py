@@ -9,7 +9,10 @@ first one is the tracker the MCP server works with.
 
 import copy
 import logging
+import os
 from pathlib import Path
+
+import requests
 
 from scripts.config_manager import ConfigManager, RepositoryConfig
 from scripts.findings import parse_reports
@@ -23,8 +26,10 @@ __all__ = [
     "ACTIVE",
     "Tracker",
     "TrackerError",
+    "gate_severity_counts",
     "make_tracker",
     "primary_tracker",
+    "read_accepted_keys",
     "sync_repository",
 ]
 
@@ -121,4 +126,59 @@ def sync_repository(
         if stats.get("errors"):
             result["ok"] = False
     result["severity_counts"] = _severity_counts(findings, accepted)
+    result["accepted_keys"] = sorted(accepted)
     return result
+
+
+def gate_severity_counts(report_dir: Path, accepted: set[str]) -> dict[str, int]:
+    """
+    Severity counts for the quality gate straight from the reports.
+
+    Independent of any tracker sync: the accepted keys are an input, not a
+    by-product of the sync.
+    """
+    findings, _counts, _complete = parse_reports(report_dir)
+    return _severity_counts(findings, accepted)
+
+
+def read_accepted_keys(
+    repo: RepositoryConfig, config: ConfigManager, report_dir: Path
+) -> set[str]:
+    """
+    Risk-accepted dedup keys for a pull request run, without write access.
+
+    Only DefectDojo is read, with DEFECTDOJO_READ_API_KEY. DEFECTDOJO_API_KEY
+    is never used (and removed from this process) so that a pull request run
+    cannot write even by accident. Without a readable store the set is empty:
+    the gate then counts every finding, which is the strict side.
+    """
+    if os.environ.pop("DEFECTDOJO_API_KEY", None):
+        logger.warning(
+            "DEFECTDOJO_API_KEY is ignored in pull request mode - "
+            "use DEFECTDOJO_READ_API_KEY (reader role)"
+        )
+    names = config.trackers_for(repo)
+    if not names or names[0] != "defectdojo":
+        logger.info("No readable ticket store - the gate counts all findings")
+        return set()
+    # Imported here like the other optional tracker parts
+    # pylint: disable-next=import-outside-toplevel
+    from .readonly import READ_KEY_ENV, ReadOnlyDefectDojoTracker
+
+    if not (os.getenv("DEFECTDOJO_URL") and os.getenv(READ_KEY_ENV)):
+        logger.warning(
+            "DEFECTDOJO_URL or %s not set - the gate counts all findings",
+            READ_KEY_ENV,
+        )
+        return set()
+    findings, _counts, complete_tools = parse_reports(report_dir)
+    try:
+        tracker = ReadOnlyDefectDojoTracker(
+            repo.defectdojo_product or repo.name, config.trackers.defectdojo
+        )
+        return tracker.read_accepted_keys(findings, complete_tools)
+    except (TrackerError, requests.RequestException) as exc:
+        logger.warning(
+            "Accepted risks not readable (%s) - the gate counts all findings", exc
+        )
+        return set()

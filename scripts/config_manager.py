@@ -5,6 +5,7 @@ Configuration manager for CodeAnalytics.
 Loads and manages the central configuration from config/repositories.yaml.
 """
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,76 @@ logger = setup_logging("config-manager")
 PROJECT_ROOT = Path(__file__).parent.parent
 CONFIG_DIR = PROJECT_ROOT / "config"
 DEFAULT_CONFIG_FILE = CONFIG_DIR / "repositories.yaml"
+
+
+# ==========================================================================
+# Project file of a scanned repository (CI modes)
+# ==========================================================================
+
+PROJECT_FILE_NAME = ".codeanalytics.yml"
+# Keys read from the project file. Everything else is ignored with a warning;
+# quality gate settings are never taken from the scanned repository because
+# whoever changes the code under test must not be able to relax the gate.
+PROJECT_FILE_KEYS = ("project", "build_profile")
+_PROJECT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def valid_project_name(name: str) -> bool:
+    """Project names become directory names - no separators, no dots only."""
+    return bool(_PROJECT_NAME.fullmatch(name)) and not set(name) <= {"."}
+
+
+def _is_gate_key(key: str) -> bool:
+    lowered = key.lower()
+    return "gate" in lowered or lowered.startswith("max_") or lowered.endswith("_max")
+
+
+@dataclass
+class ProjectFile:
+    """Content of .codeanalytics.yml: project name and a build profile hint."""
+
+    project: str = ""
+    # Placeholder: recorded in the results, not interpreted yet
+    build_profile: str = ""
+    warnings: list[str] = field(default_factory=list)
+
+
+def load_project_file(source: Path) -> ProjectFile:
+    """
+    Reads the optional project file of a scanned checkout.
+
+    Only the project name and the build profile are used. A quality gate
+    setting in this file is ignored and reported in ProjectFile.warnings.
+    """
+    path = source / PROJECT_FILE_NAME
+    result = ProjectFile()
+    if not path.is_file():
+        return result
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        result.warnings.append(f"{PROJECT_FILE_NAME} unreadable, ignored: {exc}")
+        return result
+    if data is None:
+        return result
+    if not isinstance(data, dict):
+        result.warnings.append(f"{PROJECT_FILE_NAME} is not a mapping, ignored")
+        return result
+    for key, value in data.items():
+        key = str(key)
+        if key in PROJECT_FILE_KEYS:
+            if isinstance(value, str):
+                setattr(result, key, value.strip())
+            else:
+                result.warnings.append(f"{PROJECT_FILE_NAME}: '{key}' must be text")
+        elif _is_gate_key(key):
+            result.warnings.append(
+                f"{PROJECT_FILE_NAME}: '{key}' ignored - quality gate settings "
+                "come from the command line only"
+            )
+        else:
+            result.warnings.append(f"{PROJECT_FILE_NAME}: unknown key '{key}' ignored")
+    return result
 
 
 @dataclass

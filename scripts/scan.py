@@ -18,6 +18,8 @@ Usage:
   python scripts/scan.py --project my-app --import-only    # Tracker sync only
   python scripts/scan.py --project my-app --skip-clone     # Without re-cloning
   python scripts/scan.py --project my-app --fail-on-gate   # Exit 2 if the gate fails
+  python scripts/scan.py --ci --source . --project my-app     # Pipeline, main branch
+  python scripts/scan.py --ci-pr --source . --project my-app  # Pipeline, pull request
 """
 
 # The project imports deliberately follow the sys.path bootstrap below so that
@@ -25,6 +27,7 @@ Usage:
 # pylint: disable=wrong-import-position
 
 import argparse
+import dataclasses
 import os
 import re
 import shutil
@@ -38,8 +41,17 @@ load_dotenv()
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from scripts import git_providers, quality_gate
-from scripts.config_manager import SCANNERS, ConfigManager, RepositoryConfig, get_config
+from scripts.config_manager import (
+    SCANNERS,
+    ConfigManager,
+    QualityGateConfig,
+    RepositoryConfig,
+    get_config,
+    load_project_file,
+    valid_project_name,
+)
 from scripts.process_utils import ensure_shared_dir, run_cmd
+from scripts.sarif import export_sarif
 from scripts.scanners import (
     REPORTS_DIR,
     REPOS_DIR,
@@ -47,6 +59,7 @@ from scripts.scanners import (
     export_sonarqube_issues,
     run_sonarqube_scan,
 )
+from scripts.trackers import gate_severity_counts, read_accepted_keys
 from scripts.trackers.base import SYNC_LABELS
 from utils.helpers import send_notification, setup_logging
 
@@ -314,6 +327,21 @@ def _new_critical(stats: dict) -> int:
     return int((stats.get("created_by_severity") or {}).get("critical") or 0)
 
 
+def _run_scan_steps(
+    repo: RepositoryConfig,
+    report_dir: Path,
+    active_scanners: list[str],
+    skip_sonarqube: bool,
+) -> dict[str, bool]:
+    """Container scans, SonarQube and cleanup of redundant reports."""
+    scans = _run_container_scans(repo, report_dir, active_scanners)
+    if "sonarqube" in active_scanners:
+        scans.update(_run_sonarqube_step(repo, report_dir, skip_sonarqube))
+    logger.info("=== Cleanup of redundant reports: %s ===", repo.name)
+    cleanup_redundant_reports(report_dir)
+    return scans
+
+
 def scan_project(
     repo: RepositoryConfig,
     scanners: list[str] | None = None,
@@ -362,18 +390,9 @@ def scan_project(
                 logger.error("Git failed - aborting")
                 return results
 
-        # 2. Container scans
-        results["scans"].update(_run_container_scans(repo, report_dir, active_scanners))
-
-        # 3. SonarQube
-        if "sonarqube" in active_scanners:
-            results["scans"].update(
-                _run_sonarqube_step(repo, report_dir, skip_sonarqube)
-            )
-
-        # 4. Cleanup of redundant report files
-        logger.info("=== Cleanup of redundant reports: %s ===", repo.name)
-        cleanup_redundant_reports(report_dir)
+        results["scans"].update(
+            _run_scan_steps(repo, report_dir, active_scanners, skip_sonarqube)
+        )
     else:
         logger.info("=== Import-only mode for %s ===", repo.name)
 
@@ -387,6 +406,128 @@ def scan_project(
     results["new_critical"] = _new_critical(results["import_stats"])
     _notify(repo, config, results)
     return results
+
+
+# ==========================================================================
+# CI modes (--ci, --ci-pr)
+# ==========================================================================
+
+CI_MAIN = "ci"
+CI_PR = "ci-pr"
+SARIF_FILE = "merged.sarif"
+
+
+def _link_source(repo: RepositoryConfig, source: Path) -> bool:
+    """
+    Makes the checkout visible to the scanners as repos/<name> (no clone).
+
+    An existing link is replaced; a real directory is never touched.
+    """
+    ensure_shared_dir(REPOS_DIR)
+    link = REPOS_DIR / repo.name
+    if link.is_symlink():
+        link.unlink()
+    elif link.exists():
+        logger.error("%s exists and is not a link - refusing to replace it", link)
+        return False
+    link.symlink_to(source.resolve(), target_is_directory=True)
+    return True
+
+
+def _ci_accepted_keys(
+    repo: RepositoryConfig,
+    config: ConfigManager,
+    report_dir: Path,
+    mode: str,
+    stats_out: dict,
+) -> tuple[set[str], dict | None]:
+    """
+    Accepted risks for the gate and the sync result (main runs only).
+
+    Main run: the trackers are synchronized, the accepted keys come from the
+    primary tracker. Pull request run: nothing is written, the keys are read
+    with the read-only credentials.
+    """
+    if mode == CI_PR:
+        return read_accepted_keys(repo, config, report_dir), None
+    sync = sync_trackers(repo, config, report_dir, stats_out=stats_out)
+    return set(sync["accepted_keys"]), sync
+
+
+def scan_ci(
+    repo: RepositoryConfig,
+    config: ConfigManager,
+    mode: str,
+    source: Path,
+    gate: QualityGateConfig,
+    scanners: list[str] | None = None,
+    skip_sonarqube: bool = False,
+    import_only: bool = False,
+) -> dict:
+    """
+    Scan workflow for a pipeline: a checkout instead of a clone.
+
+    The quality gate is computed from the reports and the accepted risks, not
+    from the result of the tracker sync. Mode "ci" (main branch) also syncs
+    the trackers; mode "ci-pr" (pull request) never writes to a tracker.
+    Both write merged.sarif next to the reports.
+    """
+    results: dict = {
+        "project": repo.name,
+        "mode": mode,
+        "scans": {},
+        "import": None,
+        "import_stats": {},
+        "trackers": {},
+        "tracker_keys": [],
+        "quality_gate": None,
+    }
+    report_dir = REPORTS_DIR / repo.name
+    ensure_shared_dir(REPORTS_DIR)
+
+    if not import_only:
+        if not _link_source(repo, source):
+            results["scans"]["source"] = False
+            return results
+        results["scans"].update(
+            _run_scan_steps(
+                repo,
+                report_dir,
+                _active_scanners(repo, config, scanners),
+                skip_sonarqube,
+            )
+        )
+
+    try:
+        accepted, sync = _ci_accepted_keys(
+            repo, config, report_dir, mode, results["import_stats"]
+        )
+        counts = gate_severity_counts(report_dir, accepted)
+        results["quality_gate"] = quality_gate.evaluate(gate, counts)
+        logger.info("%s (%s)", quality_gate.summary(results["quality_gate"]), repo.name)
+        results["sarif"] = str(report_dir / SARIF_FILE)
+        export_sarif(report_dir, report_dir / SARIF_FILE)
+    # A parse or export error must end as exit code 1, not as a traceback
+    # pylint: disable-next=broad-exception-caught
+    except Exception:
+        logger.exception("Evaluation of the reports failed")
+        results["import"] = False
+        return results
+
+    results["import"] = sync["ok"] if sync else True
+    if sync:
+        results["trackers"] = sync["trackers"]
+        results["tracker_keys"] = sync["tracker_keys"]
+        results["new_critical"] = _new_critical(results["import_stats"])
+        _notify(repo, config, results)
+    return results
+
+
+def _ci_exit_code(results: dict) -> int:
+    """1 = scan, parse or sync failed, 2 = quality gate failed, else 0."""
+    if not results.get("import") or not all(results["scans"].values()):
+        return 1
+    return _exit_code([results], fail_on_gate=True)
 
 
 def find_repo_config(config: ConfigManager, name: str) -> RepositoryConfig | None:
@@ -422,10 +563,14 @@ Examples:
   %(prog)s --project my-app --skip-clone      Without git clone/pull
   %(prog)s --all                              Scan all projects
   %(prog)s --list                             Show configured projects
+  %(prog)s --ci --source . -p my-app          Pipeline run on a checkout (main)
+  %(prog)s --ci-pr --source . -p my-app       Pipeline run for a pull request
         """,
     )
 
-    group = parser.add_mutually_exclusive_group(required=True)
+    # Not required here: the CI modes may take the project from the project
+    # file; main() reports a missing selection like argparse does.
+    group = parser.add_mutually_exclusive_group()
     group.add_argument(
         "--project",
         "-p",
@@ -480,8 +625,43 @@ Examples:
         default=None,
         help="Path to repositories.yaml",
     )
+    _add_ci_arguments(parser)
 
     return parser
+
+
+def _add_ci_arguments(parser: argparse.ArgumentParser) -> None:
+    """Options of the pipeline modes; gate limits are never read from a file."""
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--ci",
+        action="store_true",
+        help="Pipeline run on a checkout (main branch): scan, sync, SARIF, gate",
+    )
+    mode.add_argument(
+        "--ci-pr",
+        action="store_true",
+        help="Pipeline run for a pull request: scan, SARIF, gate; never writes "
+        "to a tracker",
+    )
+    parser.add_argument(
+        "--source",
+        type=Path,
+        default=None,
+        help="Checkout to scan with --ci/--ci-pr (no clone)",
+    )
+    parser.add_argument(
+        "--quality-gate",
+        default=None,
+        help="Name of the quality gate of the central configuration (CI modes)",
+    )
+    for severity in ("critical", "high", "medium", "low"):
+        parser.add_argument(
+            f"--max-{severity}",
+            type=int,
+            default=None,
+            help=f"Maximum open {severity} findings, overrides the gate (CI modes)",
+        )
 
 
 def _list_projects(config: ConfigManager) -> None:
@@ -499,6 +679,62 @@ def _list_projects(config: ConfigManager) -> None:
             f"  {repo.key:12s} {repo.name:20s} "
             f"{repo.branch:10s} {scans:30s} {enabled:8s}"
         )
+
+
+def _ci_only_options(args: argparse.Namespace) -> list[str]:
+    """Names of the options that only make sense in a CI mode and were given."""
+    names = ["source", "quality_gate"] + [
+        f"max_{severity}" for severity in ("critical", "high", "medium", "low")
+    ]
+    return [f"--{n.replace('_', '-')}" for n in names if getattr(args, n) is not None]
+
+
+def _ci_gate(config: ConfigManager, repo: RepositoryConfig, args) -> QualityGateConfig:
+    """Gate of a CI run: central configuration plus command line limits."""
+    gate = config.get_quality_gate(args.quality_gate or repo.quality_gate)
+    limits = {
+        f"{severity}_max": getattr(args, f"max_{severity}")
+        for severity in ("critical", "high", "medium", "low")
+        if getattr(args, f"max_{severity}") is not None
+    }
+    if limits:
+        gate = dataclasses.replace(gate, name=f"{gate.name}+cli", **limits)
+    return gate
+
+
+def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
+    """Pipeline run (--ci / --ci-pr) of a checkout; returns the exit code."""
+    source = args.source
+    if args.all or args.list or source is None or not source.is_dir():
+        logger.error("--ci/--ci-pr need --source <checkout> and no --all/--list")
+        return 1
+    project_file = load_project_file(source)
+    for warning in project_file.warnings:
+        logger.warning(warning)
+    name = args.project or project_file.project
+    if not valid_project_name(name):
+        logger.error(
+            "Project name missing or invalid - use --project or %s",
+            "'project' in the project file",
+        )
+        return 1
+    repo = find_repo_config(config, name) or RepositoryConfig(
+        key=name.lower(), name=name
+    )
+    mode = CI_PR if args.ci_pr else CI_MAIN
+    results = scan_ci(
+        repo,
+        config,
+        mode,
+        source,
+        _ci_gate(config, repo, args),
+        scanners=args.scanner,
+        skip_sonarqube=args.skip_sonarqube,
+        import_only=args.import_only,
+    )
+    results["build_profile"] = project_file.build_profile
+    _print_summary([results])
+    return _ci_exit_code(results)
 
 
 def _scan_single_project(config: ConfigManager, args: argparse.Namespace) -> int:
@@ -573,7 +809,14 @@ def _exit_code(results: list[dict], fail_on_gate: bool) -> int:
 
 def main():
     """CLI entry point of the scan orchestration."""
-    args = _build_parser().parse_args()
+    parser = _build_parser()
+    args = parser.parse_args()
+    ci_mode = args.ci or args.ci_pr
+    if not (ci_mode or args.project or args.all or args.list):
+        parser.error("one of the arguments --project/-p --all/-a --list/-l is required")
+
+    if not ci_mode and _ci_only_options(args):
+        parser.error(f"{', '.join(_ci_only_options(args))} need --ci or --ci-pr")
 
     # Load config
     config_path = Path(args.config) if args.config else None
@@ -582,6 +825,9 @@ def main():
     if args.list:
         _list_projects(config)
         return
+
+    if ci_mode:
+        sys.exit(_scan_ci_project(config, args))
 
     if args.project:
         sys.exit(_scan_single_project(config, args))

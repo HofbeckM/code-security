@@ -11,7 +11,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = (ROOT / "agent" / "Dockerfile").read_text(encoding="utf-8")
 FETCH = ROOT / "agent" / "fetch-verified.sh"
-SHA256 = re.compile(r"^[0-9a-f]{64}$")
+SHA256 = re.compile(
+    r"^([0-9a-f]{64}|[0-9a-f]{128})$"
+)  # SHA256, or SHA512 where the vendor publishes only that
 
 
 def _compose_block(name: str) -> str:
@@ -39,7 +41,9 @@ def test_every_download_is_verified_against_a_pinned_sha256():
     calls = re.findall(
         r"fetch-verified \\\n\s+\"[^\"]+\" \\\n\s+\"\$\{(\w+)\}\"", DOCKERFILE
     )
-    pins = dict(re.findall(r"^ARG (\w+_SHA256)=(\S+)$", DOCKERFILE, re.MULTILINE))
+    pins = dict(
+        re.findall(r"^ARG (\w+_SHA(?:256|512))=(\S+)$", DOCKERFILE, re.MULTILINE)
+    )
 
     assert len(calls) >= 10
     assert sorted(calls) == sorted(pins)
@@ -47,7 +51,7 @@ def test_every_download_is_verified_against_a_pinned_sha256():
 
 
 def test_every_pinned_download_has_a_version_argument():
-    pins = re.findall(r"^ARG (\w+)_SHA256=", DOCKERFILE, re.MULTILINE)
+    pins = re.findall(r"^ARG (\w+)_SHA(?:256|512)=", DOCKERFILE, re.MULTILINE)
     for name in pins:
         assert re.search(rf"^ARG {name}_VERSION=\S+", DOCKERFILE, re.MULTILINE), name
 

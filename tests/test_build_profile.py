@@ -597,10 +597,10 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_agent_image_pins_the_dotnet_10_sdk_with_a_checksum():
     text = (ROOT / "agent" / "Dockerfile").read_text(encoding="utf-8")
     version = re.search(r"^ARG DOTNET_SDK_VERSION=(\S+)$", text, re.MULTILINE)
-    checksum = re.search(r"^ARG DOTNET_SDK_SHA256=([0-9a-f]{64})$", text, re.MULTILINE)
+    checksum = re.search(r"^ARG DOTNET_SDK_SHA512=([0-9a-f]{128})$", text, re.MULTILINE)
     assert version and version.group(1).startswith("10.0.")
     assert checksum
-    assert "fetch-verified" in text and "${DOTNET_SDK_SHA256}" in text
+    assert "fetch-verified" in text and "${DOTNET_SDK_SHA512}" in text
 
 
 def test_dotnet_sample_targets_net9_and_has_no_dependencies():

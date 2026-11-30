@@ -23,7 +23,7 @@ SERVER="codeanalytics-smoke-sonar"
 PROJECT="smoke-dotnet"
 WORK="$(mktemp -d)"
 SAMPLER_LOG="${WORK}/args.log"
-PASSWORD="smoke-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+PASSWORD="Smoke-A1-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')!"
 SAMPLER=""
 
 cleanup() {
@@ -59,6 +59,9 @@ SONAR_TOKEN="$(api -u "admin:${PASSWORD}" -X POST "http://127.0.0.1:${PORT}/api/
 mkdir "${WORK}/checkout"
 cp -a "$ROOT/tests/fixtures/dotnet_net9/." "${WORK}/checkout/"
 chmod -R a+rwX "${WORK}/checkout"
+# Central configuration of the run: SonarQube only.
+printf 'global:\n  scanners: [sonarqube]\n' > "${WORK}/repositories.yaml"
+chmod a+r "${WORK}/repositories.yaml"
 
 # Sample the argument lists of all processes while the analysis runs.
 ( while :; do ps -eo args >> "$SAMPLER_LOG"; sleep 0.2; done ) &
@@ -69,9 +72,11 @@ docker run --rm --network "$NET" --user 1000:1000 \
     -e SONAR_TOKEN -e "SONAR_HOST_URL=http://${SERVER}:9000" \
     -e SCAN_EXECUTOR=native -e HOME=/tmp/home -e DOTNET_CLI_HOME=/tmp/home \
     -e NUGET_PACKAGES=/tmp/nuget \
-    -v "${WORK}/checkout:/work/checkout" -w /opt/testcenter \
+    -v "${WORK}/checkout:/work/checkout" \
+    -v "${WORK}/repositories.yaml:/work/repositories.yaml:ro" -w /opt/testcenter \
     --entrypoint python "$AGENT_IMAGE" \
-    scripts/scan.py --ci-pr --source /work/checkout -p "$PROJECT" \
+    scripts/scan.py --ci-pr --config /work/repositories.yaml \
+    --source /work/checkout -p "$PROJECT" \
     --scanner sonarqube --allow-missing-baseline --max-critical 999 --max-high 999 \
     --max-medium 999 --max-low 999
 

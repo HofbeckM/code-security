@@ -15,7 +15,7 @@ pipeline run with the testcenter, using the scanners as **local programs**
 
 Image contents (all pinned by version and SHA256 in `agent/Dockerfile`, checked while building;
 base image by digest): Azure Pipelines agent, Trivy, OSV-Scanner, Gitleaks, OWASP
-Dependency-Check, sonar-scanner, SonarScanner for .NET (`dotnet-sonarscanner`), .NET SDK 10 (LTS),
+Dependency-Check, sonar-scanner, SonarScanner for .NET (`dotnet-sonarscanner`), .NET SDK 9,
 JDK 21, Node.js LTS, Python 3.12. Packages from the Ubuntu archive (git, Python, ...) are
 verified by apt; their versions are those of the pinned base image's archive. The image is
 for `linux/amd64`; its size is checked below 4 GB.

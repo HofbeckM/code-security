@@ -1,0 +1,282 @@
+"""Docker executor: scanners run in the long-running scanner containers."""
+
+import os
+from pathlib import Path
+
+from scripts.executors.base import (
+    TRIVY_IMAGE_SUBDIR,
+    Executor,
+    RunResult,
+    gitleaks_args,
+    trivy_fs_args,
+    trivy_report_args,
+)
+from scripts.process_utils import (
+    ensure_container_running,
+    ensure_report_dir_writable,
+    host_path,
+    make_writable_dirs,
+    run_as_root,
+    run_cmd,
+)
+from utils.helpers import setup_logging
+
+logger = setup_logging("executors")
+
+# Scanner container names (from docker-compose.yml)
+SCANNER_CONTAINERS = {
+    "trivy": "trivy_scanner",
+    "osv": "osv_scanner",
+    "gitleaks": "gitleaks_scanner",
+    "dependency_check": "dependency_check_scanner",
+    "zap": "zap_scanner",
+}
+
+MSG_CONTAINER_NOT_RUNNING = "Container %s is not running!"
+
+SONAR_SCANNER_IMAGE = os.getenv("SONAR_SCANNER_IMAGE", "sonarsource/sonar-scanner-cli")
+
+# zap_scan.py scan types per deployment setting zap_scan_type
+_ZAP_TYPES = {"baseline": "spider", "full": "full", "api": "full"}
+
+
+def _zap_dir(repo_name: str) -> str:
+    return f"/zap/reports/{repo_name}/zap"
+
+
+class DockerExecutor(Executor):
+    """Runs scanners with ``docker exec`` / ``docker run``."""
+
+    name = "docker"
+    supports_image_scans = True
+
+    def available(self, scanner: str) -> bool:
+        container = SCANNER_CONTAINERS.get(scanner)
+        if container is None:
+            # unused_deps runs on the host, SonarQube in a throwaway container
+            return True
+        if not ensure_container_running(container):
+            logger.error(MSG_CONTAINER_NOT_RUNNING, container)
+            return False
+        return True
+
+    def trivy_fs(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        repo_name: str,
+        repo_path: Path,
+        report_dir: Path,
+        report_name: str,
+        severity: str,
+    ) -> RunResult:
+        container = SCANNER_CONTAINERS["trivy"]
+        # Create the report directories in the container (writable, so that
+        # the merged report can also be replaced during a native run)
+        make_writable_dirs(
+            container,
+            [
+                f"/reports/{repo_name}/trivy",
+                f"/reports/{repo_name}/{TRIVY_IMAGE_SUBDIR}",
+            ],
+        )
+        return run_cmd(
+            [
+                "docker",
+                "exec",
+                container,
+                *trivy_fs_args(
+                    severity,
+                    f"/reports/{repo_name}/trivy/{report_name}",
+                    f"/scan/{repo_name}",
+                ),
+            ],
+            f"trivy-{repo_name}",
+            timeout=600,
+        )
+
+    def trivy_image(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        repo_name: str,
+        image: str,
+        index: int,
+        severity: str,
+        timeout: int,
+    ) -> RunResult:
+        return run_cmd(
+            [
+                "docker",
+                "exec",
+                SCANNER_CONTAINERS["trivy"],
+                "trivy",
+                "image",
+                "--insecure",
+                # First the registry (current state of the tag), then the local
+                # Docker daemon (e.g. locally built or already pulled images).
+                "--image-src",
+                "remote,docker",
+                "--scanners",
+                "vuln",
+                *trivy_report_args(
+                    severity,
+                    f"/reports/{repo_name}/{TRIVY_IMAGE_SUBDIR}/image-{index}.json",
+                ),
+                "--skip-java-db-update",
+                "--skip-version-check",
+                "--timeout",
+                f"{max(timeout - 30, 60)}s",
+                image,
+            ],
+            f"trivy-image-{repo_name}-{index}",
+            timeout=timeout,
+        )
+
+    def cleanup_trivy_images(self, repo_name: str) -> bool:
+        return run_as_root(
+            SCANNER_CONTAINERS["trivy"],
+            ["rm", "-rf", f"/reports/{repo_name}/{TRIVY_IMAGE_SUBDIR}"],
+            "cleanup-trivy-images",
+            timeout=60,
+        )
+
+    def osv(self, repo_name: str, repo_path: Path) -> RunResult:
+        # OSV writes to stdout instead of --output
+        # Binary is located at /osv-scanner (not in PATH)
+        # stderr is redirected inside the container, only stdout (JSON) is captured
+        return run_cmd(
+            [
+                "docker",
+                "exec",
+                SCANNER_CONTAINERS["osv"],
+                "sh",
+                "-c",
+                f"/osv-scanner --format json --recursive /scan/{repo_name} 2>/dev/null",
+            ],
+            f"osv-{repo_name}",
+            timeout=300,
+        )
+
+    def dependency_check(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        repo_name: str,
+        repo_path: Path,
+        report_dir: Path,
+        report_name: str,
+        timeout: int,
+    ) -> RunResult:
+        container = SCANNER_CONTAINERS["dependency_check"]
+        # Dependency-Check runs as UID 1000 and creates its subdirectory itself -
+        # that fails on a root-owned folder created on the host side.
+        ensure_report_dir_writable(container, repo_name)
+        # The scan logic (NVD key, suppressions, report renaming) lives in the
+        # container wrapper so that the API key does not show up in the
+        # process list.
+        return run_cmd(
+            [
+                "docker",
+                "exec",
+                container,
+                "/scanner/run-scan.sh",
+                repo_name,
+                report_name,
+            ],
+            f"dependency-check-{repo_name}",
+            timeout=timeout,
+        )
+
+    def gitleaks(
+        self, repo_name: str, repo_path: Path, report_dir: Path, report_name: str
+    ) -> RunResult:
+        container = SCANNER_CONTAINERS["gitleaks"]
+        run_cmd(
+            [
+                "docker",
+                "exec",
+                container,
+                "mkdir",
+                "-p",
+                f"/reports/{repo_name}/gitleaks",
+            ],
+            "mkdir-gitleaks",
+        )
+        return run_cmd(
+            [
+                "docker",
+                "exec",
+                container,
+                *gitleaks_args(
+                    f"/scan/{repo_name}",
+                    f"/reports/{repo_name}/gitleaks/{report_name}",
+                ),
+            ],
+            f"gitleaks-{repo_name}",
+            timeout=300,
+        )
+
+    def zap_prepare(self, repo_name: str) -> bool:
+        return make_writable_dirs(SCANNER_CONTAINERS["zap"], [_zap_dir(repo_name)])
+
+    def zap_scan(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        repo_name: str,
+        label: str,
+        url: str,
+        scan_type: str,
+        report_name: str,
+        timeout: int,
+    ) -> RunResult:
+        return run_cmd(
+            [
+                "docker",
+                "exec",
+                "-e",
+                "ZAP_HOST=localhost",
+                "-e",
+                "ZAP_PORT=8080",
+                SCANNER_CONTAINERS["zap"],
+                "python3",
+                "/zap/scripts/zap_scan.py",
+                url,
+                "--type",
+                _ZAP_TYPES.get(scan_type, "spider"),
+                "--output",
+                f"{_zap_dir(repo_name)}/{report_name}",
+            ],
+            label,
+            timeout=timeout,
+        )
+
+    def sonarqube(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        repo_name: str,
+        repo_path: Path,
+        project_key: str,
+        host_url: str,
+        token: str,
+        timeout: int,
+    ) -> RunResult:
+        # Run sonar-scanner-cli in the Docker network
+        return run_cmd(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--network",
+                os.getenv("NETWORK_NAME", "devsecops-net"),
+                "-v",
+                f"{host_path(repo_path)}:/usr/src",
+                SONAR_SCANNER_IMAGE,
+                f"-Dsonar.projectKey={project_key}",
+                f"-Dsonar.projectName={repo_name}",
+                f"-Dsonar.host.url={host_url}",
+                f"-Dsonar.token={token}",
+                "-Dsonar.sources=.",
+                # A repo's own sonar-project.properties is often tailored to
+                # the layout of its build pipeline (e.g. paths prefixed with
+                # the project folder). If the test paths do not exist in the
+                # shallow clone, the scanner fails hard with "Invalid value of
+                # sonar.tests". Overridden as empty, it analyzes everything as
+                # source code.
+                "-Dsonar.tests=",
+            ],
+            f"sonarqube-{repo_name}",
+            timeout=timeout,
+        )

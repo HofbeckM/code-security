@@ -1,0 +1,248 @@
+"""Tests for the scanner executors (docker golden values, native stubs)."""
+
+import json
+import stat
+from pathlib import Path
+
+import pytest
+
+from scripts import scanners
+from scripts.executors import (
+    DEFAULT_EXECUTOR,
+    ExecutorUnsupportedError,
+    get_executor,
+)
+from scripts.executors.docker import DockerExecutor
+from scripts.executors.native import NativeExecutor
+from tests.executor_recording import (
+    REPO_NAME,
+    make_repo,
+    prepare_workspace,
+    run_all_docker_runners,
+)
+
+GOLDEN = Path(__file__).parent / "golden" / "docker_argv.json"
+
+
+# --------------------------------------------------------------------------
+# Selection
+# --------------------------------------------------------------------------
+
+
+def test_default_executor_is_docker(monkeypatch):
+    monkeypatch.delenv("SCAN_EXECUTOR", raising=False)
+    assert DEFAULT_EXECUTOR == "docker"
+    assert isinstance(get_executor(), DockerExecutor)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("docker", DockerExecutor),
+        ("native", NativeExecutor),
+        (" Native ", NativeExecutor),
+    ],
+)
+def test_executor_selection(monkeypatch, value, expected):
+    monkeypatch.setenv("SCAN_EXECUTOR", value)
+    assert isinstance(get_executor(), expected)
+
+
+def test_unknown_executor_is_rejected(monkeypatch):
+    monkeypatch.setenv("SCAN_EXECUTOR", "podman")
+    with pytest.raises(ValueError, match="podman"):
+        get_executor()
+
+
+# --------------------------------------------------------------------------
+# Docker executor: identical command lines as before the refactoring
+# --------------------------------------------------------------------------
+
+
+def test_docker_executor_matches_golden_argv(tmp_path, monkeypatch):
+    monkeypatch.delenv("SCAN_EXECUTOR", raising=False)
+    recorded = run_all_docker_runners(tmp_path, monkeypatch)
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    assert recorded == golden
+
+
+def test_golden_covers_all_container_runners():
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    assert set(golden) == {
+        "trivy",
+        "osv",
+        "dependency_check",
+        "gitleaks",
+        "zap",
+        "sonarqube",
+    }
+    assert sum(len(calls) for calls in golden.values()) == 17
+
+
+# --------------------------------------------------------------------------
+# Native executor with stub programs on a temporary PATH
+# --------------------------------------------------------------------------
+
+STUB = """#!/bin/sh
+echo "$0 $*" >> "$STUB_LOG"
+case "${0##*/}" in
+  trivy)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "--output" ]; then echo '{"Results": []}' > "$2"; fi
+      shift
+    done ;;
+  gitleaks)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "--report-path" ]; then echo '[]' > "$2"; fi
+      shift
+    done ;;
+  osv-scanner)
+    echo '{"results": []}'
+    echo 'warning on stderr' >&2 ;;
+  dependency-check)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "--out" ]; then echo '{}' > "$2/dependency-check-report.json"; fi
+      shift
+    done ;;
+esac
+exit 0
+"""
+
+
+@pytest.fixture(name="native_env")
+def native_env_fixture(tmp_path, monkeypatch):
+    """Native executor, synthetic workspace, stub programs on PATH."""
+    monkeypatch.setenv("SCAN_EXECUTOR", "native")
+    report_dir = prepare_workspace(tmp_path / "ws", monkeypatch)
+    monkeypatch.setenv("TRIVY_IMAGE_SCAN", "false")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "stub.log"
+    monkeypatch.setenv("STUB_LOG", str(log))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    for program in (
+        "trivy",
+        "osv-scanner",
+        "gitleaks",
+        "dependency-check",
+        "sonar-scanner",
+    ):
+        path = bin_dir / program
+        path.write_text(STUB, encoding="utf-8")
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return report_dir, bin_dir, log
+
+
+def _logged(log: Path) -> list[str]:
+    return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def test_native_trivy_writes_report_without_docker(native_env):
+    report_dir, _bin, log = native_env
+    report = scanners.run_trivy(make_repo(), report_dir)
+    assert report == report_dir / "trivy" / "trivy-T0.json"
+    assert report.exists()
+    (line,) = _logged(log)
+    assert " fs " in line
+    assert str(scanners.REPOS_DIR / REPO_NAME) in line
+    assert "docker" not in line
+
+
+def test_native_osv_returns_stdout_only(native_env):
+    report_dir, _bin, _log = native_env
+    report = scanners.run_osv(make_repo(), report_dir)
+    assert report is not None
+    assert json.loads(report.read_text(encoding="utf-8")) == {"results": []}
+
+
+def test_native_gitleaks_writes_report(native_env):
+    report_dir, _bin, _log = native_env
+    report = scanners.run_gitleaks(make_repo(), report_dir)
+    assert report == report_dir / "gitleaks" / "gitleaks-T0.json"
+    assert report.read_text(encoding="utf-8").strip() == "[]"
+
+
+def test_native_dependency_check_renames_report(native_env, monkeypatch):
+    report_dir, _bin, log = native_env
+    monkeypatch.setenv("NVD_API_KEY", "synthetic-nvd-key")
+    report = scanners.run_dependency_check(make_repo(), report_dir)
+    assert report == report_dir / "dependency_check" / "dependency_check-T0.json"
+    assert report.exists()
+    assert not (
+        report_dir / "dependency_check" / "dependency-check-report.json"
+    ).exists()
+    # The API key must not appear in the command line.
+    assert "synthetic-nvd-key" not in "\n".join(_logged(log))
+    assert "--propertyfile" in "\n".join(_logged(log))
+
+
+def test_native_sonarqube_uses_project_base_dir(native_env):
+    _report_dir, _bin, log = native_env
+    assert scanners.run_sonarqube_scan(make_repo()) is True
+    (line,) = _logged(log)
+    assert f"-Dsonar.projectBaseDir={scanners.REPOS_DIR / REPO_NAME}" in line
+    assert "docker" not in line
+
+
+@pytest.mark.parametrize(
+    ("program", "runner"),
+    [
+        ("trivy", scanners.run_trivy),
+        ("osv-scanner", scanners.run_osv),
+        ("gitleaks", scanners.run_gitleaks),
+        ("dependency-check", scanners.run_dependency_check),
+    ],
+)
+def test_native_missing_program_is_not_completed(native_env, caplog, program, runner):
+    report_dir, bin_dir, _log = native_env
+    (bin_dir / program).unlink()
+    with caplog.at_level("ERROR"):
+        assert runner(make_repo(), report_dir) is None
+    assert "not found on PATH" in caplog.text
+    assert program in caplog.text
+
+
+def test_native_missing_sonar_scanner_is_not_completed(native_env, caplog):
+    _report_dir, bin_dir, _log = native_env
+    (bin_dir / "sonar-scanner").unlink()
+    with caplog.at_level("ERROR"):
+        assert scanners.run_sonarqube_scan(make_repo()) is False
+    assert "sonar-scanner" in caplog.text
+
+
+def test_native_zap_aborts_with_clear_message(native_env, caplog):
+    report_dir, _bin, log = native_env
+    with caplog.at_level("WARNING"):
+        assert scanners.run_zap(make_repo(), report_dir) is None
+    assert "SCAN_EXECUTOR=docker" in caplog.text
+    assert not _logged(log)
+
+
+def test_native_image_scan_aborts_before_any_scan(native_env, monkeypatch, caplog):
+    report_dir, _bin, log = native_env
+    monkeypatch.setenv("TRIVY_IMAGE_SCAN", "true")
+    with caplog.at_level("ERROR"):
+        assert scanners.run_trivy(make_repo(), report_dir) is None
+    assert "TRIVY_IMAGE_SCAN=false" in caplog.text
+    assert not _logged(log)
+
+
+def test_native_image_scan_methods_raise():
+    executor = NativeExecutor()
+    with pytest.raises(ExecutorUnsupportedError):
+        executor.trivy_image(REPO_NAME, "alpine:3.20", 0, "HIGH", 60)
+    with pytest.raises(ExecutorUnsupportedError):
+        executor.zap_prepare(REPO_NAME)
+
+
+def test_native_unused_deps_is_skipped_with_warning(native_env, caplog):
+    report_dir, _bin, _log = native_env
+    with caplog.at_level("WARNING"):
+        assert scanners.run_unused_deps(make_repo(), report_dir) is None
+    assert "unused_deps is skipped" in caplog.text
+    assert not (report_dir / "unused_deps").exists()
+
+
+def test_docker_executor_keeps_unused_deps_available(monkeypatch):
+    monkeypatch.delenv("SCAN_EXECUTOR", raising=False)
+    assert get_executor().available("unused_deps") is True

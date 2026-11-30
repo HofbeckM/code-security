@@ -64,6 +64,7 @@ def run_cmd(
     timeout: int = 600,
     capture: bool = True,
     log_output_on_error: bool = True,
+    discard_stderr: bool = False,
 ) -> tuple[bool, str]:
     """
     Runs a shell command and logs the result.
@@ -71,12 +72,21 @@ def run_cmd(
     log_output_on_error=False for commands whose stdout is the report itself
     (e.g. OSV): they return exit != 0 when there are findings, and the log
     would otherwise fill up with JSON fragments.
+
+    discard_stderr=True drops stderr instead of merging it into the output
+    (stdout is still captured) - for programs that print the report to stdout
+    and warnings to stderr.
     """
     logger.info("[%s] %s", label, redact(" ".join(cmd)))
+    stream_options: dict = (
+        {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
+        if discard_stderr
+        else {"capture_output": capture}
+    )
     try:
         result = subprocess.run(
             cmd,
-            capture_output=capture,
+            **stream_options,
             text=True,
             # Without an explicit encoding Python decodes with the system locale
             # (cp1252 on Windows) and chokes on the scanners' UTF-8 JSON.

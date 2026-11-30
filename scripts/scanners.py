@@ -15,6 +15,7 @@ from pathlib import Path
 
 from scripts.config_manager import RepositoryConfig
 from scripts.executors import TRIVY_IMAGE_SUBDIR, get_executor
+from scripts.findings import IMAGE_SUMMARY_KEY
 from utils.helpers import DEFAULT_SONAR_HOST_URL, local_now, setup_logging
 
 logger = setup_logging("scanners")
@@ -85,8 +86,8 @@ def run_trivy(repo: RepositoryConfig, report_dir: Path) -> Path | None:
 
     if not image_scan and not executor.supports_image_scans:
         logger.warning(
-            "Trivy report without image results (%s executor): tickets of image "
-            "findings from earlier runs of this product count as fixed",
+            "Trivy report without image results (%s executor): the tickets of "
+            "image findings stay as they are (images count as not scanned)",
             executor.name,
         )
 
@@ -117,7 +118,6 @@ TRIVY_IMAGE_MAX = int(os.getenv("TRIVY_IMAGE_MAX", "40"))
 # Marker on every result from an image scan - allows finding an image's
 # findings again in the next run (carried over on failure).
 IMAGE_RESULT_KEY = "CodeAnalyticsImage"
-IMAGE_SUMMARY_KEY = "CodeAnalyticsImages"
 
 _AUTH_ERROR_RE = re.compile(
     r"unauthorized|authentication required|denied|no basic auth credentials|401",

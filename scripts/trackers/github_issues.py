@@ -304,7 +304,9 @@ class GitHubIssuesTracker(Tracker):
             status=item["status"],
             auto_closed=item["auto_closed"],
             title=issue.get("title") or "",
-            tools=_vuln_tools({"name": issue.get("title") or ""}),
+            tools=_vuln_tools(
+                {"name": issue.get("title") or "", "desc": issue.get("body") or ""}
+            ),
             raw=issue,
         )
 

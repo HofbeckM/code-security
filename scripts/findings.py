@@ -39,6 +39,16 @@ AUTO_CLOSE_MARKER = "auto-closed: no longer reported by the scan"
 # Hint for manually closed findings that the scan still reports.
 RECHECK_HINT = "Recheck: finding is still reported by the scan"
 
+# Key of the Trivy report that lists the scanned images. Only a report that has
+# it covers the image findings; without it (no image scan, e.g. the native
+# executor) the tickets of image findings must not be closed.
+IMAGE_SUMMARY_KEY = "CodeAnalyticsImages"
+
+# Pseudo tool: "the image results of the Trivy report are complete". Tickets of
+# image findings need it in addition to "trivy" (see _vuln_tools).
+TRIVY_IMAGES_TOOL = "trivy_images"
+IMAGE_TARGET_MARKER = "**Target:** image:"
+
 # Maps existing Faraday vulns to a tool via the parsers' name prefix.
 NAME_PREFIX_TO_TOOL = {
     "[Trivy]": "trivy",
@@ -962,12 +972,21 @@ def _vuln_tool(vuln: dict) -> str:
 
 
 def _vuln_tools(vuln: dict) -> set[str]:
-    """All tools from the name prefixes ('[Trivy][OSV] ...' -> trivy, osv)."""
+    """
+    All tools from the name prefixes ('[Trivy][OSV] ...' -> trivy, osv).
+
+    A ticket of a Trivy image finding (its description names an ``image:``
+    target) also needs the pseudo tool ``trivy_images``.
+    """
     match = re.match(r"^((?:\[[A-Za-z]+\])+)", str(vuln.get("name", "")))
     if not match:
         return set()
     prefixes = re.findall(r"\[[A-Za-z]+\]", match.group(1))
-    return {NAME_PREFIX_TO_TOOL[p] for p in prefixes if p in NAME_PREFIX_TO_TOOL}
+    tools = {NAME_PREFIX_TO_TOOL[p] for p in prefixes if p in NAME_PREFIX_TO_TOOL}
+    desc = str(vuln.get("desc") or vuln.get("description") or "")
+    if "trivy" in tools and IMAGE_TARGET_MARKER in desc:
+        tools.add(TRIVY_IMAGES_TOOL)
+    return tools
 
 
 def _tools_complete(vuln: dict, complete_tools: set[str]) -> bool:
@@ -1076,6 +1095,15 @@ PARSERS = {
 }
 
 
+def _covers_images(trivy_report: Path) -> bool:
+    """True if the Trivy report includes the result of an image scan."""
+    try:
+        data = json.loads(trivy_report.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and IMAGE_SUMMARY_KEY in data
+
+
 def _parse_reports(reports_path: Path) -> tuple[list[dict], dict[str, int], set[str]]:
     """Parses the latest reports of all scanners.
 
@@ -1103,6 +1131,8 @@ def _parse_reports(reports_path: Path) -> tuple[list[dict], dict[str, int], set[
             tool_counts[scanner_name] = len(findings)
             all_findings.extend(findings)
             complete_tools.add(scanner_name)
+            if scanner_name == "trivy" and _covers_images(report):
+                complete_tools.add(TRIVY_IMAGES_TOOL)
             logger.info("  -> %d findings from %s", len(findings), scanner_name)
         # A broken report must not block the other scanners
         # pylint: disable-next=broad-exception-caught

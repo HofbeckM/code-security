@@ -1,0 +1,3 @@
+build_profile:
+  type: dotnet
+  command: [dotnet, build, --no-incremental]

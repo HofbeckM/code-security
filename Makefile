@@ -183,11 +183,11 @@ install-dev: ## Like install, plus the developer tools (black, ruff, pylint, pyt
 	mise exec -- uv sync --frozen --all-extras
 
 format: ## Formats code with Black
-	$(PYTHON) -m black scripts utils src scanners
+	$(PYTHON) -m black scripts utils scanners
 
 lint: ## Runs linting (ruff + pylint)
-	$(PYTHON) -m ruff check src/ scripts/ utils/ scanners/
-	PYTHONPATH=. $(PYTHON) -m pylint src/ scripts/ utils/ scanners/
+	$(PYTHON) -m ruff check scripts/ utils/ scanners/
+	PYTHONPATH=. $(PYTHON) -m pylint scripts/ utils/ scanners/
 
 test: ## Runs tests
 	$(PYTHON) -m pytest tests/ -v

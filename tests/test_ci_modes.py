@@ -700,15 +700,16 @@ def scan_writes_trivy():
 
 
 def test_write_credentials_are_gone_before_the_scanners_start(env, monkeypatch):
-    """S1: PR scanners (and their child processes) never inherit the write key."""
+    """S1: PR scanners (and their child processes) never inherit the write keys
+    nor the NVD key (a pull request does not need it)."""
     forbid_tracker_writes(monkeypatch)
-    for name in ("DEFECTDOJO_API_KEY", "FARADAY_PASSWORD", "GITHUB_TOKEN"):
+    for name in scan.ci_workspace.PR_REMOVED_SECRETS:
         monkeypatch.setenv(name, "secret-for-test")
     seen: list = []
 
     def spy(repo, report_dir):
         seen.append(
-            {n: scan.os.environ.get(n) for n in scan.ci_workspace.WRITE_CREDENTIALS}
+            {n: scan.os.environ.get(n) for n in scan.ci_workspace.PR_REMOVED_SECRETS}
         )
         return env.fake_scanner("trivy")(repo, report_dir)
 

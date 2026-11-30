@@ -50,6 +50,10 @@ WRITE_CREDENTIALS = (
     "GITHUB_TOKEN",
 )
 
+# Pull request runs also lose the NVD API key: they never need it, because the
+# Dependency-Check data comes from the mirror or the cache of the installation.
+PR_REMOVED_SECRETS = (*WRITE_CREDENTIALS, "NVD_API_KEY")
+
 # Scanner configuration and allow-list files. A pull request could add one to
 # silence its own findings, so the pull request copy of the checkout does not
 # contain them; the central configuration of the installation applies.
@@ -160,7 +164,7 @@ def _guard_dotenv() -> None:
 
     def guarded(*args, **kwargs):
         loaded = original(*args, **kwargs)
-        for name in WRITE_CREDENTIALS:
+        for name in PR_REMOVED_SECRETS:
             os.environ.pop(name, None)
         return loaded
 
@@ -169,9 +173,9 @@ def _guard_dotenv() -> None:
 
 
 def scrub_write_credentials() -> list[str]:
-    """Removes the tracker write credentials from this process (and children)."""
+    """Removes the tracker write credentials and the NVD key from this process."""
     _guard_dotenv()
-    removed = [name for name in WRITE_CREDENTIALS if os.environ.pop(name, None)]
+    removed = [name for name in PR_REMOVED_SECRETS if os.environ.pop(name, None)]
     for name in removed:
         logger.warning(
             "%s is ignored in pull request mode (removed from the environment)", name

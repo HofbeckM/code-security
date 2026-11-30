@@ -31,6 +31,16 @@ python scripts/scan.py --ci-pr --source . --project my-app --quality-gate strict
   limits (the gate is then named `<name>+cli`). Both modes always enforce the gate. These
   options are rejected without `--ci` or `--ci-pr`.
 
+- `--secrets-file <path>`: file with `NAME=value` lines (mode 0600, names: `SONAR_TOKEN`,
+  `NVD_API_KEY`, `DEFECTDOJO_API_KEY`, `FARADAY_PASSWORD`, `FARADAY_API_KEY`,
+  `GITHUB_ISSUES_TOKEN`, `GITHUB_TOKEN`). Alternatively `<NAME>_FILE=<path>` for one secret
+  each. The files are read and deleted at start, the `*_FILE` variables are removed, and
+  the process marks itself undumpable. Files that others can read, symlinks and unknown
+  names end the run with exit code 1. A secret passed as a plain environment variable still
+  works but triggers a warning: the build could read it from the process that started the
+  scan. Hand secrets over from a step before the scan, never as environment of the scan
+  step.
+
 ## Isolation
 
 A pipeline run must not see the results, files or credentials of another run.
@@ -43,7 +53,8 @@ A pipeline run must not see the results, files or credentials of another run.
 - The link or copy `repos/<project>` is removed when the run ends, also after an error;
   the reports (and `merged.sarif`) stay for the upload.
 - `--ci-pr`: the tracker write credentials (`DEFECTDOJO_API_KEY`, `FARADAY_PASSWORD`,
-  `FARADAY_API_KEY`, `GITHUB_ISSUES_TOKEN`, `GITHUB_TOKEN`) are removed from the process
+  `FARADAY_API_KEY`, `GITHUB_ISSUES_TOKEN`, `GITHUB_TOKEN`) and the `NVD_API_KEY` (a pull request run does not
+  need it) are removed from the process
   environment before anything runs, so scanner and build programs do not inherit them.
 - `--ci-pr`: the scanned copy leaves out scanner configuration and allow-list files of the
   repository (`.gitleaksignore`, `.gitleaks.toml`, `.trivyignore`, `trivy.yaml`,

@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.local.yml config -q
       - run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.prod.yml config -q
-      - run: sh -n deployment/proxy/install-mcp-vhost.sh scanners/dependency-check/scripts/run-scan.sh deployment/faraday/*.sh agent/fetch-verified.sh
+      - run: sh -n deployment/proxy/install-mcp-vhost.sh scanners/dependency-check/scripts/run-scan.sh deployment/faraday/*.sh agent/fetch-verified.sh scripts/backup.sh
       - run: bash -n agent/start.sh
 
   images:

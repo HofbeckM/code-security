@@ -18,6 +18,9 @@ A pipeline run must never see results, files or credentials of another run:
 import contextlib
 import os
 import shutil
+import subprocess
+import tarfile
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -211,3 +214,43 @@ def stage_source(
     _make_readable(target)
     marker.touch()
     return True
+
+
+def stage_revision(repos_dir: Path, project: str, git_dir: Path, revision: str) -> bool:
+    """
+    Exports a commit (the merge base of a pull request) as repos/<project>.
+
+    ``git archive`` leaves the checkout and its metadata untouched; the export
+    goes through ``stage_source`` like a pull request copy, so the scanner
+    configuration files of the old tree are left out as well.
+    """
+    with tempfile.TemporaryDirectory(prefix="ci-revision-") as tmp:
+        tree = Path(tmp) / "tree"
+        tree.mkdir()
+        try:
+            with subprocess.Popen(
+                ["git", "-C", str(git_dir), "archive", "--format=tar", revision],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as proc:
+                with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
+                    archive.extractall(tree, filter="data")
+                _, error = proc.communicate()
+                if proc.returncode:
+                    logger.error("git archive failed: %s", error.decode().strip())
+                    return False
+        except (OSError, tarfile.TarError):
+            logger.exception("The revision %s could not be exported", revision)
+            return False
+        return stage_source(repos_dir, project, tree, copy=True, sanitize=True)
+
+
+def unstage(repos_dir: Path, project: str) -> None:
+    """Removes a link or copy made by ``stage_source`` (never other folders)."""
+    target = repos_dir / project
+    marker = repos_dir / f"{STAGED_MARKER_PREFIX}{project}"
+    if target.is_symlink():
+        target.unlink()
+    elif target.is_dir() and marker.exists():
+        shutil.rmtree(target, ignore_errors=True)
+    marker.unlink(missing_ok=True)

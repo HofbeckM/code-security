@@ -101,6 +101,8 @@ addopts = [
     "-ra",
     "-q",
     "--strict-markers",
+    "-m",
+    "not e2e",
     "--cov=scripts",
     "--cov=utils",
     "--cov-report=html",
@@ -110,6 +112,7 @@ markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests as integration tests",
     "unit: marks tests as unit tests",
+    "e2e: end-to-end tests with real scanner containers (run with -m e2e)",
 ]
 
 [tool.mypy]

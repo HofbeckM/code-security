@@ -26,7 +26,13 @@ Usage:
 # the script can also be run directly (not only as a module).
 # pylint: disable=wrong-import-position
 
+# The scan CLI keeps the whole orchestration in one module (it grew past 1000
+# lines with the baseline gate; splitting the CI part off is a refactoring of
+# its own).
+# pylint: disable=too-many-lines
+
 import argparse
+import contextlib
 import dataclasses
 import os
 import re
@@ -40,7 +46,8 @@ load_dotenv()
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from scripts import ci_workspace, git_providers, quality_gate
+from scripts import baseline_gate, ci_workspace, git_providers, quality_gate
+from scripts.baseline_gate import BaselineRequest
 from scripts.config_manager import (
     SCANNERS,
     ConfigManager,
@@ -421,8 +428,8 @@ def scan_project(
 CI_MAIN = "ci"
 CI_PR = "ci-pr"
 SARIF_FILE = "merged.sarif"
-# Pull requests upload to their own SonarQube project; the key of the base
-# branch (<key>-pr-base) is added together with the base comparison.
+# Pull requests upload to their own SonarQube project; with a baseline the
+# merge base goes to <key>-pr-base and its reports to reports/<name>-pr-base.
 SONAR_PR_KEY_SUFFIX = "-pr-head"
 
 
@@ -466,6 +473,45 @@ def _stage_source(repo: RepositoryConfig, source: Path, mode: str) -> bool:
         return False
 
 
+def _scan_and_collect(
+    repo: RepositoryConfig,
+    config: ConfigManager,
+    report_dir: Path,
+    scanners: list[str] | None,
+    skip_sonarqube: bool,
+    sonar_suffix: str,
+    frozen: bool | None = None,
+) -> dict[str, bool | None]:
+    """
+    Runs the scan steps; True = ran, False = failed, None = nothing to scan.
+
+    Only the reports of steps that ran stay. frozen: None leaves the scanner
+    databases alone, otherwise the baseline gate policy applies to them.
+    """
+    SKIPPED_SCANNERS.clear()
+    policy = (
+        contextlib.nullcontext()
+        if frozen is None
+        else baseline_gate.scanner_databases(frozen)
+    )
+    with policy:
+        scans: dict[str, bool | None] = dict(
+            _run_scan_steps(
+                repo,
+                report_dir,
+                _active_scanners(repo, config, scanners),
+                skip_sonarqube,
+                sonar_suffix,
+            )
+        )
+    for name in SKIPPED_SCANNERS:
+        if scans.get(name) is False:
+            scans[name] = None
+    if not ci_workspace.discard_unsuccessful(report_dir, scans):
+        scans["workspace"] = False
+    return scans
+
+
 def _run_ci_scans(
     repo: RepositoryConfig,
     config: ConfigManager,
@@ -474,6 +520,7 @@ def _run_ci_scans(
     report_dir: Path,
     scanners: list[str] | None,
     skip_sonarqube: bool,
+    with_baseline: bool = False,
 ) -> dict[str, bool | None]:
     """
     Scans in a clean report directory.
@@ -485,22 +532,16 @@ def _run_ci_scans(
         return {"workspace": False}
     if not _stage_source(repo, source, mode):
         return {"source": False}
-    SKIPPED_SCANNERS.clear()
-    scans: dict[str, bool | None] = dict(
-        _run_scan_steps(
-            repo,
-            report_dir,
-            _active_scanners(repo, config, scanners),
-            skip_sonarqube,
-            SONAR_PR_KEY_SUFFIX if mode == CI_PR else "",
-        )
+    return _scan_and_collect(
+        repo,
+        config,
+        report_dir,
+        scanners,
+        skip_sonarqube,
+        SONAR_PR_KEY_SUFFIX if mode == CI_PR else "",
+        # with a baseline the head side keeps the OSV database for the base
+        frozen=False if with_baseline else None,
     )
-    for name in SKIPPED_SCANNERS:
-        if scans.get(name) is False:
-            scans[name] = None
-    if not ci_workspace.discard_unsuccessful(report_dir, scans):
-        scans["workspace"] = False
-    return scans
 
 
 def scan_ci(
@@ -511,6 +552,7 @@ def scan_ci(
     gate: QualityGateConfig,
     scanners: list[str] | None = None,
     skip_sonarqube: bool = False,
+    baseline: BaselineRequest | None = None,
 ) -> dict:
     """
     Scan workflow for a pipeline: a checkout instead of a clone.
@@ -525,6 +567,11 @@ def scan_ci(
     A run only evaluates its own reports (the report directory is emptied
     first, runs of one project are serialized), and only scanners that ran
     successfully count as complete - so a failed scanner never closes tickets.
+
+    baseline (pull requests only) selects the new-only gate: the merge base is
+    scanned as well and only findings that the head adds make the gate fail
+    (see scripts/baseline_gate.py). Without a baseline the gate counts the
+    severities of all findings.
     """
     results: dict = {
         "project": repo.name,
@@ -538,17 +585,49 @@ def scan_ci(
     }
     if mode == CI_PR:
         ci_workspace.scrub_write_credentials()
+    base_run = None
+    if baseline is not None:
+        base_run = baseline_gate.resolve_run(baseline, source)
+        if base_run is None:
+            results["scans"] = {"baseline": False}
+            return results
     report_dir = REPORTS_DIR / repo.name
     ensure_shared_dir(REPORTS_DIR)
 
     try:
         with ci_workspace.project_lock(REPORTS_DIR, repo.name):
             results["scans"] = _run_ci_scans(
-                repo, config, mode, source, report_dir, scanners, skip_sonarqube
+                repo,
+                config,
+                mode,
+                source,
+                report_dir,
+                scanners,
+                skip_sonarqube,
+                with_baseline=base_run is not None,
             )
             if "workspace" in results["scans"] or "source" in results["scans"]:
                 return results  # no clean, complete set of reports to evaluate
-            return _evaluate_ci(repo, config, mode, gate, report_dir, results)
+            if base_run is not None and base_run.merge_base:
+                baseline_gate.scan_merge_base(
+                    base_run,
+                    repo.name,
+                    (REPOS_DIR, REPORTS_DIR),
+                    lambda folder: _scan_and_collect(
+                        repo,
+                        config,
+                        folder,
+                        scanners,
+                        skip_sonarqube,
+                        baseline_gate.BASELINE_SUFFIX,
+                        frozen=True,
+                    ),
+                )
+                if base_run.missing_reason and not baseline.allow_missing:
+                    logger.error("No baseline: %s", base_run.missing_reason)
+                    results["scans"]["baseline"] = False
+                    return results
+            return _evaluate_ci(repo, config, mode, gate, report_dir, results, base_run)
     except ci_workspace.CiLockError as exc:
         logger.error("%s", exc)
         results["scans"] = {"lock": False}
@@ -562,14 +641,20 @@ def _evaluate_ci(
     gate: QualityGateConfig,
     report_dir: Path,
     results: dict,
+    base_run: baseline_gate.BaselineRun | None = None,
 ) -> dict:
     """Gate, SARIF and (main runs only) tracker sync of the fresh reports."""
     try:
         accepted, sync = _ci_accepted_keys(
             repo, config, report_dir, mode, results["import_stats"]
         )
-        counts = gate_severity_counts(report_dir, accepted)
-        results["quality_gate"] = quality_gate.evaluate(gate, counts)
+        if base_run is None:
+            counts = gate_severity_counts(report_dir, accepted)
+            results["quality_gate"] = quality_gate.evaluate(gate, counts)
+        else:
+            results["quality_gate"], results["baseline"] = baseline_gate.evaluate(
+                report_dir, results["scans"], accepted, base_run
+            )
         logger.info("%s (%s)", quality_gate.summary(results["quality_gate"]), repo.name)
         results["sarif"] = str(report_dir / SARIF_FILE)
         export_sarif(report_dir, report_dir / SARIF_FILE)
@@ -723,6 +808,7 @@ def _add_ci_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Name of the quality gate of the central configuration (CI modes)",
     )
+    baseline_gate.add_arguments(parser)
     for severity in ("critical", "high", "medium", "low"):
         parser.add_argument(
             f"--max-{severity}",
@@ -751,9 +837,13 @@ def _list_projects(config: ConfigManager) -> None:
 
 def _ci_only_options(args: argparse.Namespace) -> list[str]:
     """Names of the options that only make sense in a CI mode and were given."""
-    names = ["source", "quality_gate"] + [
-        f"max_{severity}" for severity in ("critical", "high", "medium", "low")
-    ]
+    names = [
+        "source",
+        "quality_gate",
+        "baseline_ref",
+        "gate_policy",
+        "allow_missing_baseline",
+    ] + [f"max_{severity}" for severity in ("critical", "high", "medium", "low")]
     return [f"--{n.replace('_', '-')}" for n in names if getattr(args, n) is not None]
 
 
@@ -822,6 +912,11 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
     if gate is None:
         return 1
     mode = CI_PR if args.ci_pr else CI_MAIN
+    baseline = baseline_gate.request_from_options(
+        args.gate_policy, args.baseline_ref, args.allow_missing_baseline, args.ci_pr
+    )
+    if baseline is False:
+        return 1
     results = scan_ci(
         repo,
         config,
@@ -830,6 +925,7 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
         gate,
         scanners=args.scanner,
         skip_sonarqube=args.skip_sonarqube,
+        baseline=baseline,
     )
     results["build_profile"] = project_file.build_profile
     _print_summary([results])

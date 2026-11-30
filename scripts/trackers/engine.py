@@ -9,7 +9,8 @@ import):
                                        if all its tools ran completely
   - auto-closed ticket reported again -> reopen
   - manually closed ticket reported again -> reopen and flag for re-checking
-  - risk-accepted ticket            -> never touched
+  - risk-accepted ticket            -> status never touched; only re-keyed
+                                       when its identity key changed
   - finding with a changed title or incident key -> update the ticket
 """
 
@@ -111,6 +112,10 @@ def _plan_existing(
     key = finding.get("_dedup_key", "")
     if ticket.status == "risk-accepted":
         plan.accepted_keys.add(key)
+        # Migrated key: store it on the ticket, otherwise the next scan with
+        # a moved line would not find the acceptance any more.
+        if ticket.dedup_key != key:
+            plan.update.append((ticket, finding))
         return
     changed = ticket.dedup_key != key or not same_title(
         ticket.title, finding.get("name")

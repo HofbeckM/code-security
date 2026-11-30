@@ -72,7 +72,7 @@ def sonar_report(shift=0, with_hash=True):
     }
 
 
-def gitleaks_item(line, secret=SECRET, match=None):
+def gitleaks_item(line, secret=SECRET, match=None, entropy=4.2):
     return {
         "RuleID": "generic-api-key",
         "File": "config/settings.py",
@@ -81,8 +81,13 @@ def gitleaks_item(line, secret=SECRET, match=None):
         "Match": match or f"api_key = {SECRET}",
         "Fingerprint": f"config/settings.py:generic-api-key:{line}",
         "Description": "Generic API key",
-        "Entropy": 4.2,
+        "Entropy": entropy,
     }
+
+
+def redacted_item(line, entropy, match="REDACTED"):
+    """Item as written by `gitleaks --redact` (secret and match masked)."""
+    return gitleaks_item(line, secret="REDACTED", match=match, entropy=entropy)
 
 
 def write_json(path: Path, data) -> Path:
@@ -133,20 +138,47 @@ def test_gitleaks_key_survives_line_shift_and_hides_secret(tmp_path):
     assert keys(base) == keys(shifted)
     assert SECRET not in json.dumps(base) and SECRET not in json.dumps(shifted)
     other = parse_gitleaks_findings(
-        write_json(tmp_path / "other.json", [gitleaks_item(5, secret="different-1")])
+        write_json(tmp_path / "other.json", [gitleaks_item(5, entropy=3.1)])
     )
     assert keys(other) != keys(base)
 
 
-def test_gitleaks_key_falls_back_to_context_for_redacted_reports(tmp_path):
-    def report(line):
-        return [gitleaks_item(line, secret="REDACTED", match="api_key = REDACTED")]
+def test_gitleaks_key_does_not_contain_a_secret_hash():
+    """A plain hash of a weak secret could be guessed offline."""
+    plain = ident.gitleaks_key("r", "f.py", 4.2, "key = <redacted>")
+    assert ident.legacy_key("x", "y", "z") != plain
+    assert ident.gitleaks_key("r", "f.py", None, "key = <redacted>") != plain
+    assert not hasattr(ident, "secret_hash")
 
-    base = parse_gitleaks_findings(write_json(tmp_path / "b.json", report(5)))
-    shifted = parse_gitleaks_findings(write_json(tmp_path / "s.json", report(9)))
+
+def test_redacted_gitleaks_keys_survive_line_shift(tmp_path):
+    def report(shift):
+        return [redacted_item(5 + shift, 4.12), redacted_item(9 + shift, 3.77)]
+
+    base = parse_gitleaks_findings(write_json(tmp_path / "b.json", report(0)))
+    shifted = parse_gitleaks_findings(write_json(tmp_path / "s.json", report(7)))
+    assert len(set(keys(base))) == 2
     assert keys(base) == keys(shifted)
-    assert ident.secret_hash("REDACTED") == "" and ident.secret_hash("") == ""
-    assert keys(base) != [ident.gitleaks_key("generic-api-key", "config/settings.py")]
+
+
+def test_removing_one_redacted_secret_keeps_the_other_ticket(tmp_path):
+    first, second = redacted_item(5, 4.12), redacted_item(9, 3.77)
+    both = parse_gitleaks_findings(write_json(tmp_path / "a.json", [first, second]))
+    only_second = parse_gitleaks_findings(
+        write_json(tmp_path / "b.json", [redacted_item(9, 3.77)])
+    )
+    only_first = parse_gitleaks_findings(
+        write_json(tmp_path / "c.json", [redacted_item(5, 4.12)])
+    )
+    assert keys(only_second) == [keys(both)[1]]
+    assert keys(only_first) == [keys(both)[0]]
+    assert keys(only_second) != [keys(both)[0]]
+
+
+def test_redacted_report_without_entropy_still_parses(tmp_path):
+    item = redacted_item(5, 4.12)
+    del item["Entropy"]
+    assert len(parse_gitleaks_findings(write_json(tmp_path / "n.json", [item]))) == 1
 
 
 def test_identical_findings_in_one_report_get_distinct_stable_keys(tmp_path):
@@ -353,3 +385,115 @@ def test_defectdojo_migrates_legacy_tickets_without_duplicates(findings):
     stats = tracker.sync(copy.deepcopy(findings), TOOLS)
     assert stats["created"] == 0 and stats["updated"] == 0
     assert stored == settled
+
+
+# ==========================================================================
+# Migration of risk-accepted tickets, followed by a line shift
+# ==========================================================================
+
+
+@pytest.fixture(name="shifted_findings")
+def fixture_shifted_findings(tmp_path):
+    reports = tmp_path / "shifted"
+    write_json(reports / "sonarqube" / "r.json", sonar_report(shift=6))
+    write_json(reports / "gitleaks" / "r.json", [gitleaks_item(11)])
+    return parse_reports(reports)[0]
+
+
+def gitleaks_key_of(findings):
+    return next(f["_dedup_key"] for f in findings if f["_tool"] == "gitleaks")
+
+
+def test_faraday_migrates_risk_accepted_tickets(findings, shifted_findings):
+    client = FakeFaraday()
+    secret_key = gitleaks_key_of(findings)
+
+    def run(items, accepted):
+        return import_findings_to_faraday(
+            client,
+            "WS",
+            copy.deepcopy(items),
+            complete_tools=set(TOOLS),
+            accepted_out=accepted,
+        )
+
+    run(as_legacy(findings), set())
+    ticket = next(v for v in client.vulns if "gitleaks" in v["name"].lower())
+    ticket["status"] = "risk-accepted"
+
+    accepted: set[str] = set()
+    stats = run(findings, accepted)
+    assert stats["created"] == 0 and secret_key in accepted
+    assert ticket["status"] == "risk-accepted"
+    assert f"dedup_key:{secret_key}" in ticket["desc"]
+
+    accepted = set()
+    stats = run(shifted_findings, accepted)
+    assert stats["created"] == 0 and accepted == {secret_key}
+    assert len(client.vulns) == 3
+
+
+def test_github_migrates_risk_accepted_tickets(github, findings, shifted_findings):
+    secret_key = gitleaks_key_of(findings)
+    github.sync(as_legacy(findings), TOOLS)
+    issues = github._client.issues
+    accepted_issue = next(i for i in issues.values() if "Gitleaks" in i["title"])
+    accepted_issue.update(state="closed", state_reason="not_planned")
+
+    stats = github.sync(findings, TOOLS)
+    assert stats["created"] == 0 and secret_key in github.accepted_keys
+    assert f"{secret_key} -->" in accepted_issue["body"]
+    assert accepted_issue["state"] == "closed"
+
+    stats = github.sync(shifted_findings, TOOLS)
+    assert stats["created"] == 0 and len(issues) == 3
+    assert github.accepted_keys == {secret_key}
+
+
+def test_defectdojo_migrates_risk_accepted_tickets(findings, shifted_findings):
+    tracker = defectdojo.DefectDojoTracker("p", DefectDojoSettings())
+    tracker._client = FakeDefectDojo()
+    tracker._test = {"id": 1, "test_type": 1}
+    secret_key = gitleaks_key_of(findings)
+    tracker.sync(as_legacy(findings), TOOLS)
+    stored = tracker._client.findings
+    accepted_finding = next(f for f in stored.values() if "Gitleaks" in f["title"])
+    accepted_finding.update(active=False, risk_accepted=True)
+
+    stats = tracker.sync(copy.deepcopy(findings), TOOLS)
+    assert stats["created"] == 0 and secret_key in tracker.accepted_keys
+    assert accepted_finding["unique_id_from_tool"] == secret_key
+    assert accepted_finding["risk_accepted"] and not accepted_finding["active"]
+
+    stats = tracker.sync(copy.deepcopy(shifted_findings), TOOLS)
+    assert stats["created"] == 0 and len(stored) == 3
+    assert tracker.accepted_keys == {secret_key}
+
+
+# ==========================================================================
+# pip-check-reqs output format ("path:line dist=... module=...")
+# ==========================================================================
+
+
+def test_pip_missing_reqs_key_ignores_line_but_not_file_or_module(tmp_path):
+    def report(entries):
+        return write_json(tmp_path / "m.json", {"pip_check_reqs": {"missing": entries}})
+
+    first = parse_unused_deps_findings(
+        report(["app/main.py:3 dist=requests module=requests"])
+    )
+    moved = parse_unused_deps_findings(
+        report(["app/main.py:9 dist=requests module=requests"])
+    )
+    assert keys(first) == keys(moved)
+    other_file = parse_unused_deps_findings(
+        report(["app/other.py:3 dist=requests module=requests"])
+    )
+    other_module = parse_unused_deps_findings(
+        report(["app/main.py:3 dist=PyYAML module=yaml"])
+    )
+    assert keys(first) != keys(other_file)
+    assert keys(first) != keys(other_module)
+    assert ident.normalize_text("app/main.py:3 dist=requests module=requests") == (
+        "dist=requests module=requests"
+    )

@@ -8,10 +8,17 @@ across scans. It is built per tool family:
   key ``tool|vuln_id|location|0`` - unchanged, so existing tickets match.
 * SonarQube: rule + file + Sonar's line hash. Without a hash (older exports):
   rule + file + normalized message.
-* Gitleaks: rule + file + SHA-256 of the secret. The secret itself is never
-  stored, logged or returned. If the report only contains a redacted secret,
-  the key falls back to rule + file + the normalized match context (which must
-  already be redacted by the caller).
+* Gitleaks: rule + file + the report's secret-derived but non-reversible
+  features, never the secret or a hash of it (reports are redacted, and a
+  plain hash of a weak secret could be guessed offline): the entropy of the
+  secret and the redacted match context (e.g. ``api_key = <redacted>``).
+  Two secrets of the same rule in the same file are told apart by these
+  features, not by their position, so removing one does not hand its ticket
+  to the other. Limit: two secrets with identical rule, file, entropy and
+  context (e.g. equal-length keys whose characters are all distinct, which
+  share one entropy value) are only separated by their order (see `number_duplicates`); removing the
+  earlier one then moves its key to the remaining one. A rotated secret
+  changes the entropy and therefore counts as a new finding.
 * Everything else (unused dependencies, vulture, ZAP): rule + file +
   normalized text.
 
@@ -31,7 +38,8 @@ _VERSION = "identity-v2"
 
 _CONFIDENCE_RE = re.compile(r"\(\d+% confidence\)")
 _LINE_REF_RE = re.compile(r"\bline \d+\b")
-_LOCATION_PREFIX_RE = re.compile(r"^[^:\s][^:]*:\d+(?::\d+)?:\s*")
+# "path:12: text" (vulture, ZAP) and "path:12 text" (pip-missing-reqs)
+_LOCATION_PREFIX_RE = re.compile(r"^[^:\s][^:]*:\d+(?::\d+)?(?::\s*|\s+)")
 _SPACE_RE = re.compile(r"\s+")
 
 
@@ -73,24 +81,22 @@ def sonar_key(rule: str, file_path: str, line_hash: str = "", message: str = "")
     return _build("sonarqube", rule, file_path, f"text:{normalize_text(message)}")
 
 
-def secret_hash(secret: str) -> str:
-    """SHA-256 of a secret; empty for empty or redacted secrets."""
-    if not secret or secret == "REDACTED":
-        return ""
-    return _sha256(secret)
-
-
-def gitleaks_key(rule: str, file_path: str, secret: str = "", context: str = "") -> str:
+def gitleaks_key(
+    rule: str, file_path: str, entropy: float | None = None, context: str = ""
+) -> str:
     """
-    Gitleaks key: rule + file + hash of the secret.
+    Gitleaks key: rule + file + entropy of the secret + redacted match context.
 
-    Without a usable secret (redacted report) `context` is used instead; it
-    must not contain the secret.
+    `context` must not contain the secret; the secret itself never enters
+    the key.
     """
-    digest = secret_hash(secret)
-    if digest:
-        return _build("gitleaks", rule, file_path, f"secret:{digest}")
-    return _build("gitleaks", rule, file_path, f"context:{normalize_text(context)}")
+    shown = "" if entropy is None else f"{float(entropy):.4f}"
+    return _build(
+        "gitleaks",
+        rule,
+        file_path,
+        f"entropy:{shown}|context:{normalize_text(context)}",
+    )
 
 
 def number_duplicates(keys: list[str], lines: list[int]) -> list[str]:
@@ -100,7 +106,8 @@ def number_duplicates(keys: list[str], lines: list[int]) -> list[str]:
     The n-th identical key (ordered by line, then report order) becomes a new
     key derived from the first. The first one keeps its key, so the common
     case is unaffected and the numbering survives shifted lines as long as
-    the order of the duplicates stays the same.
+    the order of the duplicates stays the same. This is the last resort for
+    findings that are indistinguishable by their own features.
     """
     order = sorted(range(len(keys)), key=lambda i: (keys[i], lines[i], i))
     result = list(keys)

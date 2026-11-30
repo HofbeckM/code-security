@@ -30,7 +30,7 @@ SARIF_SCHEMA_URL = (
     "sarif-schema-2.1.0.json"
 )
 FINGERPRINT_NAME = "findingKey/v1"
-FALLBACK_TOOL = "testcenter"
+FALLBACK_TOOL = "codeanalytics"
 
 logger = logging.getLogger("sarif")
 
@@ -79,7 +79,12 @@ def _tools_of(finding: dict) -> list[str]:
 
 
 def _rule_id(finding: dict) -> str:
-    rule = str(finding.get("external_id") or "").strip()
+    """Rule of the tool (stable); the per-finding external ID is the fallback.
+
+    GitHub matches alerts by rule and fingerprint, so a rule ID that carries
+    a line number or a per-finding hash would reopen alerts after a shift.
+    """
+    rule = str(finding.get("_rule") or finding.get("external_id") or "").strip()
     if rule:
         return rule
     name = str(finding.get("name") or "finding")

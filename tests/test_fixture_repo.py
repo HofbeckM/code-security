@@ -1,6 +1,12 @@
 """Tests for the synthetic fixture repository generator (offline)."""
 
+import json
+import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from tests.fixtures import fixture_repo as fx
 from tests.fixtures.fixture_repo import FixtureRepo, build_fixture_repo
@@ -80,3 +86,51 @@ def test_secret_not_literal_in_generator_source() -> None:
     source = Path(fx.__file__).read_text(encoding="utf-8")
     assert fx.secret_value() not in source
     assert fx.vulnerable_pin() not in source
+
+
+def test_secret_is_not_an_allowlisted_documentation_key() -> None:
+    """The default Gitleaks rule skips values ending in ``EXAMPLE``."""
+    value = fx.secret_value()
+    assert re.fullmatch(r"AKIA[A-Z2-7]{16}", value)
+    assert not value.endswith("EXAMPLE")
+
+
+GITLEAKS_IMAGE = "zricethezav/gitleaks:v8.30.1"  # same version as the scanner image
+
+
+def _docker_image_available(image: str) -> bool:
+    if shutil.which("docker") is None:
+        return False
+    probe = subprocess.run(
+        ["docker", "image", "inspect", image], capture_output=True, check=False
+    )
+    return probe.returncode == 0
+
+
+def _gitleaks_rules(repo: FixtureRepo, variant: str) -> list[str]:
+    repo.checkout(variant)
+    result = subprocess.run(
+        [
+            "docker", "run", "--rm", "--network", "none",
+            "-v", f"{repo.path}:/r:ro", GITLEAKS_IMAGE,
+            "detect", "--source", "/r", "--no-git", "--redact",
+            "--report-format", "json", "--report-path", "-",
+            "--no-banner", "--log-level", "error",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )  # fmt: skip
+    return [item["RuleID"] for item in json.loads(result.stdout or "[]")]
+
+
+@pytest.mark.skipif(
+    not _docker_image_available(GITLEAKS_IMAGE),
+    reason="Gitleaks image not available locally",
+)
+def test_gitleaks_detects_secret_only_where_expected(
+    fixture_repo: FixtureRepo,
+) -> None:
+    for variant in (fx.BASE, fx.LINE_SHIFT, fx.NEW_VULN_DEP, fx.REGRESSED):
+        assert _gitleaks_rules(fixture_repo, variant) == ["aws-access-token"]
+    assert not _gitleaks_rules(fixture_repo, fx.FIXED)

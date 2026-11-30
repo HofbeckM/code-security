@@ -60,8 +60,12 @@ def fixed_pin() -> str:
 
 
 def secret_value() -> str:
-    """Build a well-known documentation key pattern at runtime."""
-    return "AKIA" + "IOSFODNN7" + "EXAMPLE"
+    """Build an access-key-shaped value at runtime.
+
+    The AWS documentation key (suffix ``EXAMPLE``) is not used: the default
+    Gitleaks rule explicitly allowlists it, so it would never be reported.
+    """
+    return "AKIA" + "ZQXW3C7R" + "NDKV4PLM"
 
 
 def _settings_source(with_secret: bool, shift: int) -> str:

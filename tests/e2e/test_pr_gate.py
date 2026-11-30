@@ -6,32 +6,20 @@ scanned. Not part of the normal test run:
 
     .venv/bin/python -m pytest -m e2e tests/e2e/test_pr_gate.py
 
-The test starts three throwaway containers under the names the Docker
-executor expects (``trivy_scanner``, ``osv_scanner``, ``gitleaks_scanner``)
-from the upstream scanner images and removes them afterwards. It refuses to
-run if containers of these names already exist. The vulnerability databases
-are downloaded once into named volumes (``scanner-e2e-*``) and reused.
-
-The default images are pinned by digest: Trivy and Gitleaks use the digests
-of the project's own Dockerfiles, OSV-Scanner a fixed upstream release (the
-project builds its OSV image from source). Environment: ``E2E_TRIVY_IMAGE``,
-``E2E_OSV_IMAGE``, ``E2E_GITLEAKS_IMAGE`` select other images (for example
-the hardened images built from ``scanners/``).
+The scanner containers and their images are described in
+``scanner_containers.py``.
 """
 
 # pylint: disable=protected-access,redefined-outer-name
 
 import json
-import os
-import re
 import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
 
 from scripts import baseline_gate, scan, scanners
 from scripts.config_manager import ConfigManager
+from tests.e2e.scanner_containers import scanner_workspace
 from tests.fixtures.fixture_repo import (
     LINE_SHIFT,
     NEW_VULN_DEP,
@@ -41,31 +29,6 @@ from tests.fixtures.fixture_repo import (
 
 pytestmark = pytest.mark.e2e
 
-ROOT = Path(__file__).resolve().parents[2]
-OSV_IMAGE = (
-    "ghcr.io/google/osv-scanner:v2.2.2"
-    "@sha256:fd62daecbaaed24442031574540e8af6dbaf0ab0a3e28c626bec0dd235a28346"
-)
-
-
-def pinned_base_image(scanner: str) -> str:
-    """The ``FROM`` image (with digest) of a scanner Dockerfile of the project."""
-    text = (ROOT / "scanners" / scanner / "Dockerfile").read_text(encoding="utf-8")
-    match = re.search(r"^FROM\s+(\S+@sha256:[0-9a-f]{64})", text, re.MULTILINE)
-    assert match, scanner
-    return match.group(1)
-
-
-IMAGES = {
-    "trivy_scanner": os.getenv("E2E_TRIVY_IMAGE") or pinned_base_image("trivy"),
-    "osv_scanner": os.getenv("E2E_OSV_IMAGE") or OSV_IMAGE,
-    "gitleaks_scanner": os.getenv("E2E_GITLEAKS_IMAGE")
-    or pinned_base_image("gitleaks"),
-}
-CACHES = {
-    "trivy_scanner": ("scanner-e2e-trivy-cache", "/root/.cache/trivy"),
-    "osv_scanner": ("scanner-e2e-osv-cache", "/root/.cache/osv-scanner"),
-}
 CONFIG = """\
 global:
   scanners: [trivy, osv, gitleaks]
@@ -76,51 +39,11 @@ repositories:
 """
 
 
-def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["docker", *args], capture_output=True, text=True, check=check, timeout=900
-    )
-
-
-def docker_available() -> bool:
-    try:
-        return docker("info", check=False).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
 @pytest.fixture(scope="module", name="workspace")
 def workspace_fixture(tmp_path_factory):
     """Scanner containers on a shared repos/reports folder pair."""
-    if not docker_available():
-        pytest.skip("no Docker daemon")
-    root = tmp_path_factory.mktemp("e2e-gate")
-    repos, reports = root / "repos", root / "reports"
-    repos.mkdir()
-    reports.mkdir(mode=0o777)
-    reports.chmod(0o777)
-    taken = [
-        name for name in IMAGES if docker("inspect", name, check=False).returncode == 0
-    ]
-    if taken:
-        pytest.fail(f"containers already exist (stop them first): {taken}")
-    try:
-        for name, image in IMAGES.items():
-            cache = CACHES.get(name)
-            volumes = ["-v", f"{cache[0]}:{cache[1]}"] if cache else []
-            docker(
-                "run", "-d", "--name", name, "--entrypoint", "tail",
-                "-v", f"{reports}:/reports", "-v", f"{repos}:/scan:ro",
-                *volumes, image, "-f", "/dev/null",
-            )  # fmt: skip
-        # database once, so that the frozen base scan finds one
-        docker("exec", "trivy_scanner", "trivy", "image", "--download-db-only")
-        yield type("Workspace", (), {"repos": repos, "reports": reports})
-    finally:
-        for name in IMAGES:
-            if name == "trivy_scanner":
-                docker("exec", name, "sh", "-c", "rm -rf /reports/*", check=False)
-            docker("rm", "-f", name, check=False)
+    with scanner_workspace(tmp_path_factory.mktemp("e2e-gate")) as workspace:
+        yield workspace
 
 
 @pytest.fixture(name="gate")

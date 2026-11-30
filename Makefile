@@ -7,7 +7,7 @@
 	scan scan-interactive scan-list \
 	worker worker-enqueue \
 	mcp-up mcp-logs mcp-stdio mcp-token-create mcp-token-list mcp-token-revoke mcp-audit \
-	install install-dev format lint test test-cov \
+	install install-dev format lint test test-cov e2e \
 	clean-reports clean-cache clean
 
 # Default target
@@ -194,6 +194,19 @@ test: ## Runs tests
 
 test-cov: ## Runs tests with coverage
 	$(PYTHON) -m pytest tests/ -v --cov=scripts --cov=utils --cov-report=html
+
+# End-to-end tests (real scanner containers, throwaway DefectDojo on 127.0.0.1).
+# Needs a Docker daemon and network access for the images and scanner databases.
+# The tests start and remove their own containers and volumes; the final
+# "down" only repeats that for the compose project of the tests (no other
+# container, volume or network is touched).
+E2E_COMPOSE = docker compose -p codeanalytics-e2e-dd -f tests/e2e/docker-compose.defectdojo.yml
+E2E_DUMMY_ENV = E2E_DD_DB_PASSWORD=- E2E_DD_SECRET_KEY=- E2E_DD_AES_KEY=- E2E_DD_ADMIN_PASSWORD=-
+
+e2e: ## Runs the end-to-end tests (starts and removes a throwaway DefectDojo)
+	@status=0; $(PYTHON) -m pytest -m e2e tests/e2e/ -v --no-cov || status=$$?; \
+	$(E2E_DUMMY_ENV) $(E2E_COMPOSE) down --volumes --remove-orphans; \
+	exit $$status
 
 # =============================================================================
 # Cleanup

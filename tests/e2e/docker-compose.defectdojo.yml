@@ -1,0 +1,70 @@
+# Throwaway DefectDojo for the end-to-end tests. TEST ONLY - never deploy.
+#
+# - official images, pinned by digest (the versions of the upstream compose file)
+# - the web port is published on 127.0.0.1 only, on a free host port
+# - no Celery worker: the sync only needs the synchronous REST API
+# - every secret comes from the environment of the test run (generated per
+#   run, see tests/e2e/defectdojo.py); nothing is stored in this file
+#
+# Run through `make e2e` or `pytest -m e2e tests/e2e/test_main_lifecycle.py`;
+# both use the compose project name "codeanalytics-e2e-dd" and remove their
+# own containers and volumes afterwards.
+name: codeanalytics-e2e-dd
+
+x-django: &django
+  image: defectdojo/defectdojo-django:3.5.300@sha256:42b6b4aab33fd8cefd6ae953413cd3463d78eff1ae995559fa07c475f88eed9a
+  environment: &django-env
+    DD_DEBUG: "False"
+    DD_ALLOWED_HOSTS: "*"
+    DD_DATABASE_URL: postgresql://defectdojo:${E2E_DD_DB_PASSWORD:?set by the test run}@postgres:5432/defectdojo
+    DD_CELERY_BROKER_URL: redis://valkey:6379/0
+    DD_CACHE_URL: redis://valkey:6379/1
+    DD_SECRET_KEY: ${E2E_DD_SECRET_KEY:?set by the test run}
+    DD_CREDENTIAL_AES_256_KEY: ${E2E_DD_AES_KEY:?set by the test run}
+    DD_DATABASE_READINESS_TIMEOUT: "60"
+
+services:
+  nginx:
+    image: defectdojo/defectdojo-nginx:3.5.300@sha256:7dfd466466de9f927050416acdf54498e8afc7015c5de2a9e064eaec6991e86a
+    depends_on:
+      uwsgi:
+        condition: service_started
+    environment:
+      DD_UWSGI_HOST: uwsgi
+      DD_UWSGI_PORT: "3031"
+      NGINX_METRICS_ENABLED: "false"
+    ports:
+      - "127.0.0.1::8080"
+  uwsgi:
+    <<: *django
+    depends_on:
+      initializer:
+        condition: service_completed_successfully
+    entrypoint: ["/wait-for-it.sh", "postgres:5432", "-t", "60", "--", "/entrypoint-uwsgi.sh"]
+  initializer:
+    <<: *django
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/wait-for-it.sh", "postgres:5432", "--", "/entrypoint-initializer.sh"]
+    environment:
+      <<: *django-env
+      DD_INITIALIZE: "true"
+      DD_ADMIN_USER: admin
+      DD_ADMIN_MAIL: admin@example.invalid
+      DD_ADMIN_FIRST_NAME: Admin
+      DD_ADMIN_LAST_NAME: User
+      DD_ADMIN_PASSWORD: ${E2E_DD_ADMIN_PASSWORD:?set by the test run}
+  postgres:
+    image: postgres:18.6-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+    environment:
+      POSTGRES_DB: defectdojo
+      POSTGRES_USER: defectdojo
+      POSTGRES_PASSWORD: ${E2E_DD_DB_PASSWORD:?set by the test run}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U defectdojo -d defectdojo"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  valkey:
+    image: valkey/valkey:9.1.2-alpine@sha256:48332870af354a799964c0012ae1194a0bf2bf894eb508f945810596dc2d8d11

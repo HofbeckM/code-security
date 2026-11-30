@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import dotenv
@@ -64,6 +65,39 @@ def test_default_sonar_scanner_image_is_pinned():
     from scripts.executors import docker  # pylint: disable=import-outside-toplevel
 
     assert PINNED.search(docker.SONAR_SCANNER_IMAGE)
+
+
+def _sonar_scanner_image_with_env(value: str | None) -> str:
+    """The image the module resolves in a fresh interpreter."""
+    env = {k: v for k, v in os.environ.items() if k != "SONAR_SCANNER_IMAGE"}
+    if value is not None:
+        env["SONAR_SCANNER_IMAGE"] = value
+    code = "from scripts.executors import docker; print(docker.SONAR_SCANNER_IMAGE)"
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_an_empty_sonar_scanner_image_falls_back_to_the_pinned_default(value):
+    assert PINNED.search(_sonar_scanner_image_with_env(value))
+
+
+def test_a_configured_sonar_scanner_image_is_used():
+    assert _sonar_scanner_image_with_env("example/scanner:1") == "example/scanner:1"
+
+
+def test_compose_does_not_replace_the_pinned_sonar_scanner_default():
+    text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    match = re.search(r"^\s*SONAR_SCANNER_IMAGE:\s*(\S+)", text, re.MULTILINE)
+    assert match
+    assert match.group(1) == "${SONAR_SCANNER_IMAGE:-}"
 
 
 # --------------------------------------------------------------------------

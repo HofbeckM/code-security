@@ -34,10 +34,11 @@ SCANNER_CONTAINERS = {
 
 MSG_CONTAINER_NOT_RUNNING = "Container %s is not running!"
 
-SONAR_SCANNER_IMAGE = os.getenv(
-    "SONAR_SCANNER_IMAGE",
-    "sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0"
-    "@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84",
+# An empty value (as in .env.example) selects the pinned default as well.
+SONAR_SCANNER_IMAGE = (
+    os.getenv("SONAR_SCANNER_IMAGE", "").strip()
+    or "sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0"
+    "@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84"
 )
 
 # zap_scan.py scan types per deployment setting zap_scan_type

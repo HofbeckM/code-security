@@ -21,6 +21,8 @@ PORT="${SMOKE_SONAR_PORT:-19000}"
 NET="codeanalytics-smoke-net"
 SERVER="codeanalytics-smoke-sonar"
 PROJECT="smoke-dotnet"
+# Pull request runs upload under their own project key.
+SONAR_KEY="${PROJECT}-pr-head"
 WORK="$(mktemp -d)"
 SAMPLER_LOG="${WORK}/args.log"
 PASSWORD="Smoke-A1-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')!"
@@ -90,11 +92,11 @@ echo "token not in any process argument list ($(wc -l < "$SAMPLER_LOG") sampled 
 
 BASE="http://127.0.0.1:${PORT}/api"
 api -H "Authorization: Bearer ${SONAR_TOKEN}" \
-    "${BASE}/components/search?qualifiers=TRK&q=${PROJECT}" | tee "${WORK}/search.json"
+    "${BASE}/components/search?qualifiers=TRK&q=${SONAR_KEY}" | tee "${WORK}/search.json"
 echo
-grep -q "\"key\":\"${PROJECT}\"" "${WORK}/search.json"
+grep -q "\"key\":\"${SONAR_KEY}\"" "${WORK}/search.json"
 api -H "Authorization: Bearer ${SONAR_TOKEN}" \
-    "${BASE}/measures/component?component=${PROJECT}&metricKeys=ncloc,code_smells" \
+    "${BASE}/measures/component?component=${SONAR_KEY}&metricKeys=ncloc,code_smells" \
     | tee "${WORK}/measures.json"
 echo
 grep -q '"metric":"ncloc"' "${WORK}/measures.json"

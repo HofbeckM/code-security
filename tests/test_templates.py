@@ -155,9 +155,24 @@ def test_azure_results_are_published_even_when_the_gate_is_red(_name, mode, step
         assert bool(keys) == (mode == expected), task
 
 
-def test_azure_pull_request_refuses_forks():
+def test_azure_pull_request_refuses_forks_before_anything_is_checked_out():
     steps = next(s for n, m, s in AZURE if m == "pr")
-    assert "System.PullRequest.IsFork" in steps[1]["script"]
+    first = steps[0]
+    assert "checkout" not in first
+    assert "System.PullRequest.IsFork" in first["script"]
+    assert "exit 1" in first["script"]
+    assert "condition" not in first  # runs and fails whatever happened before
+    assert [i for i, s in enumerate(steps) if "checkout" in s] == [1]
+
+
+def test_fork_builds_are_not_offered_as_an_option_anywhere():
+    for path in (AZURE_EXAMPLE, GITHUB, ROOT / "docs" / "pipelines.md"):
+        text = path.read_text(encoding="utf-8")
+        assert "at least" not in text.lower(), path
+        assert "Make secrets available to builds of forks" not in text, path
+    assert "OFF" in AZURE_EXAMPLE.read_text(encoding="utf-8")
+    text = GITHUB.read_text(encoding="utf-8")
+    assert "never in a public repository" in text.replace("\n# ", " ")
 
 
 def test_azure_templates_never_ask_for_a_hosted_agent():
@@ -167,12 +182,28 @@ def test_azure_templates_never_ask_for_a_hosted_agent():
         assert not re.search(r"ubuntu-|windows-|macos-|Azure Pipelines", text), path
     pools = [job["pool"] for job in load(AZURE_EXAMPLE)["jobs"]]
     assert pools and all(set(pool) == {"name"} for pool in pools)
-    default = next(
-        p["default"]
-        for p in load(AZURE_EXAMPLE)["parameters"]
-        if p["name"] == "agentPool"
-    )
-    assert default == "self-hosted-scanners"
+    assert len(pools) == 2
+
+
+def test_pull_request_and_main_jobs_use_different_pools():
+    example = load(AZURE_EXAMPLE)
+    defaults = {p["name"]: p["default"] for p in example["parameters"]}
+    assert set(defaults) == {"agentPoolMain", "agentPoolPr"}
+    assert defaults["agentPoolMain"] != defaults["agentPoolPr"]
+    jobs = {job["job"]: job for job in example["jobs"]}
+    assert jobs["scan_main"]["pool"] == {"name": "${{ parameters.agentPoolMain }}"}
+    assert jobs["scan_pull_request"]["pool"] == {
+        "name": "${{ parameters.agentPoolPr }}"
+    }
+
+
+def test_renovate_runs_in_the_main_pool_never_in_the_pull_request_pool():
+    renovate = load(TEMPLATES / "azure" / "renovate.yml")
+    defaults = {p["name"]: p["default"] for p in renovate["parameters"]}
+    example = {p["name"]: p["default"] for p in load(AZURE_EXAMPLE)["parameters"]}
+    assert renovate["pool"] == {"name": "${{ parameters.agentPoolMain }}"}
+    assert defaults["agentPoolMain"] == example["agentPoolMain"]
+    assert defaults["agentPoolMain"] != example["agentPoolPr"]
 
 
 def test_azure_example_gives_only_the_main_job_the_secret_group():

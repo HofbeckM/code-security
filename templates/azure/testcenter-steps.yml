@@ -49,6 +49,20 @@ parameters:
     default: ''
 
 steps:
+  # Pull requests from forks run foreign code: never on a self-hosted agent.
+  # This is the first step, before anything of the pull request is fetched. It
+  # is a second line of defence; the switch "Build pull requests from forks"
+  # must be off (docs/pipelines.md), because the pipeline file of a pull request
+  # validation can come from the pull request itself.
+  - ${{ if eq(parameters.mode, 'pr') }}:
+      - script: |
+          set -eu
+          if [ "$(System.PullRequest.IsFork)" = "True" ]; then
+            echo "Pull requests from forks are not scanned on a self-hosted agent."
+            exit 1
+          fi
+        displayName: Refuse fork pull requests
+
   # The full history is needed for the merge base of the pull request gate.
   # No credentials stay in .git/config: the build must not be able to read them.
   - checkout: self
@@ -57,14 +71,6 @@ steps:
     clean: true
 
   - ${{ if eq(parameters.mode, 'pr') }}:
-      # Pull requests from forks run foreign code: never on a self-hosted agent.
-      - script: |
-          set -eu
-          if [ "$(System.PullRequest.IsFork)" = "True" ]; then
-            echo "Pull requests from forks are not scanned on a self-hosted agent."
-            exit 1
-          fi
-        displayName: Refuse fork pull requests
       - task: DownloadPipelineArtifact@2
         displayName: Fetch the accepted risks of the last main run
         inputs:

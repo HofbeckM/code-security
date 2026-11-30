@@ -38,12 +38,13 @@ jobs:
     runs-on: ubuntu-latest
     env:
       REDIS_PASSWORD: ci-dummy
-      COMPOSE_PROFILES: faraday,sonarqube,dependency-check,zap,mcp,reports,registry,build-only
+      COMPOSE_PROFILES: faraday,sonarqube,dependency-check,zap,mcp,reports,registry,build-only,ci-agent
     steps:
       - uses: actions/checkout@v7
       - run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.local.yml config -q
       - run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.prod.yml config -q
-      - run: sh -n deployment/proxy/install-mcp-vhost.sh scanners/dependency-check/scripts/run-scan.sh deployment/faraday/*.sh
+      - run: sh -n deployment/proxy/install-mcp-vhost.sh scanners/dependency-check/scripts/run-scan.sh deployment/faraday/*.sh agent/fetch-verified.sh
+      - run: bash -n agent/start.sh
 
   images:
     name: Build image ${{ matrix.image }}
@@ -64,6 +65,7 @@ jobs:
           - { image: sonarqube, context: ., dockerfile: deployment/sonarqube/Dockerfile }
           - { image: faraday, context: deployment/faraday, dockerfile: deployment/faraday/Dockerfile }
           - { image: zap-scanner, context: scanners/zap, dockerfile: scanners/zap/Dockerfile }
+          - { image: ci-agent, context: ., dockerfile: agent/Dockerfile }
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4

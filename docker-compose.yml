@@ -26,6 +26,7 @@
 #   mcp               MCP server for AI clients
 #   reports           nginx serving the raw reports
 #   registry          local container registry
+#   ci-agent          self-hosted Azure Pipelines agent (docs/ci-agent.md)
 # Lite setup:  COMPOSE_PROFILES=faraday,mcp     (or just "mcp" with GitHub Issues)
 # Full setup:  COMPOSE_PROFILES=faraday,sonarqube,dependency-check,zap,mcp,reports
 #
@@ -546,6 +547,48 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  # ============================================================================
+  # CI agent - self-hosted Azure Pipelines agent with native scanners
+  # (agent/Dockerfile, docs/ci-agent.md). Profile "ci-agent".
+  # ============================================================================
+  # No Docker socket, not privileged, not root. The scanners run as programs in
+  # the container (SCAN_EXECUTOR=native). The workspace is part of the container
+  # and gone with it; only the caches (Trivy and OSV databases, NVD data, NuGet,
+  # npm) live in a host directory that must belong to AGENT_UID:AGENT_GID.
+
+  ci-agent:
+    build:
+      context: .
+      dockerfile: ./agent/Dockerfile
+    image: ${IMAGE_PREFIX:-codeanalytics}/ci-agent:${IMAGE_TAG:-latest}
+    container_name: ci_agent
+    profiles:
+      - ci-agent
+    init: true
+    user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"
+    privileged: false
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # Only from the environment of the compose call, never written into a file
+      # of this repository. AZP_TOKEN: personal access token, scope Agent Pools.
+      AZP_URL: ${AZP_URL:-}
+      AZP_POOL: ${AZP_POOL:-}
+      AZP_TOKEN: ${AZP_TOKEN:-}
+      AZP_AGENT_NAME: ${AZP_AGENT_NAME:-}
+      AZP_ONCE: ${AZP_ONCE:-false}
+      # Required while Dependency-Check is active (see AGENT_DEPENDENCY_CHECK).
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      AGENT_DEPENDENCY_CHECK: ${AGENT_DEPENDENCY_CHECK:-auto}
+    volumes:
+      - ${AGENT_CACHE_HOST_DIR:-./agent-cache}:/cache
+      # Central configuration (gates, trackers, scanner list), read-only.
+      - ./config:/opt/testcenter/config:ro
+    networks:
+      - devsecops-net
 
   # ============================================================================
   # Local Container Registry

@@ -58,10 +58,10 @@ author of the change. Therefore:
 * **Token only for `begin`/`end`.** The SonarQube token is never an argument and never reaches
   the build. For `cli` it is in the environment (`SONAR_TOKEN`) of `sonar-scanner`. The .NET
   scanner ignores `SONAR_TOKEN`, so for `dotnet` the `begin` step reads it from a settings file
-  (`/s:`, mode 0600, in a private temporary directory outside the checkout, deleted right after
-  `begin`); the `end` step runs with the token in its environment as well. The scanner keeps
-  what it needs between `begin` and `end` by itself (verified: the token is not found in the
-  checkout while the build runs).
+  (`/s:`, mode 0600, in a private temporary directory outside the checkout). The scanner reads
+  that file again during the build, so it stays until `end` is done, but the token is removed
+  from it right after `begin`: the build finds an empty settings file. `end` runs with the token
+  in its environment as well; the scanner keeps what it needs between `begin` and `end` itself.
 * **No shell**, no standard input, own process group.
 * **Time limit** (`timeout`, default 30 minutes). On expiry the whole process group is killed;
   leftover child processes are ended after a normal exit as well.

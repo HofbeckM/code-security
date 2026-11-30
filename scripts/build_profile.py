@@ -296,20 +296,39 @@ def dotnet_end_args() -> list[str]:
     return ["end"]
 
 
+_SETTINGS_HEAD = (
+    '<SonarQubeAnalysisProperties xmlns="http://www.sonarsource.com/'
+    'msbuild/integration/2015/1">\n'
+)
+
+
+def _write_settings(path: Path, body: str, flags: int) -> None:
+    descriptor = os.open(path, os.O_WRONLY | flags, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        stream.write(f"{_SETTINGS_HEAD}{body}</SonarQubeAnalysisProperties>\n")
+
+
 @contextmanager
 def dotnet_settings(token: str) -> Iterator[Path]:
     """
     Settings file holding the token for ``begin``; mode 0600, outside of the
     checkout, removed when the block ends.
+
+    The scanner remembers the path and reads the file again during the build
+    (and in ``end``), so it has to stay until the analysis is finished. Call
+    ``blank_dotnet_settings`` after ``begin``: the build, which runs foreign
+    code with the same user, then finds no token in it.
     """
     with tempfile.TemporaryDirectory(prefix="sonar-settings-") as directory:
         path = Path(directory) / "SonarQube.Analysis.xml"
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(
-                '<SonarQubeAnalysisProperties xmlns="http://www.sonarsource.com/'
-                'msbuild/integration/2015/1">\n'
-                f'  <Property Name="sonar.token">{escape(token)}</Property>\n'
-                "</SonarQubeAnalysisProperties>\n"
-            )
+        _write_settings(
+            path,
+            f'  <Property Name="sonar.token">{escape(token)}</Property>\n',
+            os.O_CREAT | os.O_EXCL,
+        )
         yield path
+
+
+def blank_dotnet_settings(path: Path) -> None:
+    """Replaces the settings file by an empty one (no token) after ``begin``."""
+    _write_settings(path, "", os.O_TRUNC)

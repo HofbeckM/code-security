@@ -320,19 +320,21 @@ class NativeExecutor(Executor):
                 cwd=workdir,
                 env=step_env,
             )
-        if not ok:
-            return False, output
-        built, output = profiles.run_build(build_profile, repo_path)
-        if not built:
-            logger.error("[sonarqube] build failed, analysis not completed")
-            return False, output
-        return run_cmd(
-            [scanner, *profiles.dotnet_end_args()],
-            f"{label}-end",
-            timeout=timeout,
-            cwd=workdir,
-            env=step_env,
-        )
+            if not ok:
+                return False, output
+            # The build runs foreign code: it must not find the token.
+            profiles.blank_dotnet_settings(settings_file)
+            built, output = profiles.run_build(build_profile, repo_path)
+            if not built:
+                logger.error("[sonarqube] build failed, analysis not completed")
+                return False, output
+            return run_cmd(
+                [scanner, *profiles.dotnet_end_args()],
+                f"{label}-end",
+                timeout=timeout,
+                cwd=workdir,
+                env=step_env,
+            )
 
 
 def _write_property_file(content: str) -> Path:

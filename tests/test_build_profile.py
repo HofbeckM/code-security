@@ -269,11 +269,15 @@ def test_begin_reads_the_token_from_a_private_temporary_settings_file(
         f'cp "$f" "{seen}.xml"; stat -c %a "$f" > "{seen}.mode"; '
         f'echo "$f" > "{seen}.path";; esac; done',
     )
-    stubs.add("buildstub")
+    # the build reads the settings file like the real scanner's build targets do
+    stubs.add("buildstub", f'cat "$(cat "{seen}.path")" > "{seen}.during-build"')
 
     ok, _ = sonar(repo_path=repo_path, build_profile=dotnet())
 
     assert ok
+    assert TOKEN not in (tmp_path / "settings-seen.during-build").read_text(
+        encoding="utf-8"
+    )
     assert f'<Property Name="sonar.token">{TOKEN}</Property>' in (
         tmp_path / "settings-seen.xml"
     ).read_text(encoding="utf-8")

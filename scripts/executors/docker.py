@@ -13,6 +13,7 @@ from scripts.executors.base import (
     sonar_source_args,
     trivy_db_args,
     trivy_fs_args,
+    trivy_quiet_args,
     trivy_report_args,
 )
 from scripts.process_utils import (
@@ -123,7 +124,7 @@ class DockerExecutor(Executor):
                     f"/reports/{repo_name}/{TRIVY_IMAGE_SUBDIR}/image-{index}.json",
                 ),
                 "--skip-java-db-update",
-                "--skip-version-check",
+                *trivy_quiet_args(),
                 "--timeout",
                 f"{max(timeout - 30, 60)}s",
                 image,

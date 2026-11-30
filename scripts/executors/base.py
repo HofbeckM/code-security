@@ -27,6 +27,32 @@ OSV_NO_PACKAGES_EXIT = 128
 OSV_RESULT_EXITS = (0, 1, OSV_NO_PACKAGES_EXIT)
 
 
+# Folders a file system scan of a repository leaves out (virtual environments,
+# dependency and build folders). Passed on the command line of ``trivy fs`` only:
+# the configuration file is read by every subcommand, and the same exclusions
+# would hide the packages of ``/opt/venv`` or ``node_modules`` inside an image.
+TRIVY_SKIP_DIRS = (
+    "**/.git",
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.venv",
+    "**/venv",
+    "**/env",
+    "**/.mypy_cache",
+    "**/.pytest_cache",
+    "**/htmlcov",
+    "**/reports",
+    "**/dist",
+    "**/build",
+    "**/*.egg-info",
+)
+
+
+def trivy_quiet_args() -> list[str]:
+    """Trivy options that keep version and telemetry requests from leaving the host."""
+    return ["--skip-version-check", "--disable-telemetry"]
+
+
 def trivy_report_args(severity: str, output: str) -> list[str]:
     """Trivy arguments selecting severities and the JSON report file."""
     return ["--severity", severity, "--format", "json", "--output", output]
@@ -96,6 +122,8 @@ def trivy_fs_args(
         "--insecure",
         *trivy_report_args(severity, output),
         "--skip-java-db-update",
+        *trivy_quiet_args(),
+        *[arg for folder in TRIVY_SKIP_DIRS for arg in ("--skip-dirs", folder)],
         target,
     ]
 

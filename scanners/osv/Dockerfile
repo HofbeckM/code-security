@@ -3,7 +3,7 @@
 # =============================================================================
 # The version must match the osv-scanner service in docker-compose.yml.
 # osv-scanner v2.4.0 requires Go >= 1.26.4.
-FROM golang:1.26-alpine AS builder
+FROM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS builder
 
 # Corporate root CAs in the builder too: without them "go install" fails
 # behind a proxy with TLS inspection when downloading from proxy.golang.org.
@@ -13,7 +13,7 @@ RUN apk add --no-cache ca-certificates && update-ca-certificates
 RUN go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.4.0
 
 # Final Image
-FROM alpine:3.22
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 
 LABEL maintainer="DevSecOps Team"
 LABEL description="Google OSV Scanner v2 for dependency CVE scans"
@@ -39,6 +39,12 @@ COPY --from=builder /go/bin/osv-scanner /osv-scanner
 COPY scanners/osv/config/ /scanner/config/
 
 RUN /osv-scanner --version
+
+# The offline vulnerability database (--offline-vulnerabilities) goes below
+# XDG_CACHE_HOME. The directory is world-writable so that a named volume mounted
+# there is writable for any SCANNER_UID the container is started with.
+ENV XDG_CACHE_HOME=/cache
+RUN mkdir -p /cache/osv-scanner && chmod 0777 /cache/osv-scanner
 
 WORKDIR /scanner
 USER osv

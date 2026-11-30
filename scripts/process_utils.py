@@ -58,12 +58,16 @@ def host_path(path: Path | str) -> str:
     return separator.join([host_root.rstrip("/\\"), *relative.parts])
 
 
-def run_cmd(
+def run_cmd(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     cmd: list[str],
     label: str,
     timeout: int = 600,
     capture: bool = True,
     log_output_on_error: bool = True,
+    discard_stderr: bool = False,
+    status_out: list[int] | None = None,
+    cwd: Path | str | None = None,
+    env: dict[str, str] | None = None,
 ) -> tuple[bool, str]:
     """
     Runs a shell command and logs the result.
@@ -71,12 +75,26 @@ def run_cmd(
     log_output_on_error=False for commands whose stdout is the report itself
     (e.g. OSV): they return exit != 0 when there are findings, and the log
     would otherwise fill up with JSON fragments.
+
+    discard_stderr=True drops stderr instead of merging it into the output
+    (stdout is still captured) - for programs that print the report to stdout
+    and warnings to stderr.
+
+    status_out: if given, the exit code is appended (for callers that must tell
+    apart specific exit codes). cwd: working directory of the program.
+    env: the complete environment of the program (default: inherited). Used
+    to hand over credentials without putting them into the argument list.
     """
     logger.info("[%s] %s", label, redact(" ".join(cmd)))
+    stream_options: dict = (
+        {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
+        if discard_stderr
+        else {"capture_output": capture}
+    )
     try:
         result = subprocess.run(
             cmd,
-            capture_output=capture,
+            **stream_options,
             text=True,
             # Without an explicit encoding Python decodes with the system locale
             # (cp1252 on Windows) and chokes on the scanners' UTF-8 JSON.
@@ -84,7 +102,11 @@ def run_cmd(
             errors="replace",
             timeout=timeout,
             check=False,
+            cwd=cwd,
+            env=env,
         )
+        if status_out is not None:
+            status_out.append(result.returncode)
         output = (result.stdout or "") + (result.stderr or "")
         ok = result.returncode == 0
         if ok:
@@ -122,10 +144,8 @@ def ensure_shared_dir(path: Path) -> None:
     Ensures that a bind-mount directory can be entered by unprivileged
     containers.
 
-    If repos/ or reports/ are set to 0700, osv_scanner (UID 100) and
-    dependency_check_scanner (UID 1000) already fail to enter them - trivy and
-    gitleaks keep running as root and mask the error, so the run then looks
-    partially successful.
+    If repos/ or reports/ are set to 0700, the unprivileged scanner containers
+    (SCANNER_UID, dependency_check_scanner UID 1000) fail to enter them.
     """
     path.mkdir(parents=True, exist_ok=True)
     mode = path.stat().st_mode & 0o777
@@ -137,36 +157,29 @@ def ensure_shared_dir(path: Path) -> None:
             logger.warning("Cannot adjust permissions on %s: %s", path, exc)
 
 
-def ensure_report_dir_writable(container: str, repo_name: str) -> None:
+def ensure_report_dirs(report_dir: Path, *names: str) -> bool:
     """
-    Makes /reports/<repo> writable inside the container.
+    Creates the report subdirectories on the host side, writable for everyone.
 
-    Scanners like Dependency-Check run unprivileged (UID 1000), but the
-    report directory is created on the host side and is owned by root there.
-    The container then fails with "mkdir: Permission denied" and produces no
-    report. The fix runs once as root inside the container itself so that it
-    works on Windows as well as on Linux (os.chmod does not reach through the
-    bind mount on Windows hosts).
+    The scanner containers run unprivileged (SCANNER_UID/SCANNER_GID) and must
+    not create the directories themselves: a directory created inside a
+    container belongs to the container user and, if that is root, cannot be
+    emptied by the next run on the host. Directories created here belong to
+    the host user and accept files of any container user.
     """
-    make_writable_dirs(container, [f"/reports/{repo_name}"])
-
-
-def run_as_root(
-    container: str, command: list[str], name: str, timeout: int = 30
-) -> bool:
-    """Runs a command as root inside a running container (docker exec -u 0)."""
-    ok, _ = run_cmd(
-        ["docker", "exec", "-u", "0", container, *command], name, timeout=timeout
-    )
+    ok = True
+    for name in names:
+        directory = report_dir / name
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            directory.chmod(0o777)
+        except OSError as exc:
+            logger.error(
+                "Cannot prepare report directory %s: %s (a directory left behind "
+                "by an earlier root container needs a one-time chown, see "
+                "docs/hardening.md)",
+                directory,
+                exc,
+            )
+            ok = False
     return ok
-
-
-def make_writable_dirs(container: str, paths: list[str], timeout: int = 30) -> bool:
-    """Creates directories inside a container as root and makes them writable."""
-    quoted = " ".join(f"'{p}'" for p in paths)
-    return run_as_root(
-        container,
-        ["sh", "-c", f"mkdir -p {quoted} && chmod a+rwX {quoted}"],
-        f"mkdir-{container}",
-        timeout,
-    )

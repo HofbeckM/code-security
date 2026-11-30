@@ -4,6 +4,81 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- CI modes `--ci` and `--ci-pr` for pipelines on an existing checkout (`--source`,
+  `--project`, gate options), `merged.sarif` (SARIF 2.1.0, `SARIF_EXCLUDED_TOOLS`) and
+  accepted risks exported as a file (`--accepted-keys-file`). See `docs/ci-mode.md`.
+- Baseline gate with selectable gate policy (`--baseline-ref`, `--gate-policy`): a pull
+  request fails for new findings only. See `docs/baseline-gate.md`.
+- Scan executors `docker` and `native` (`SCAN_EXECUTOR`).
+- Build profile in `.codeanalytics.yml` (argv without a shell, cleaned environment, time
+  limit). See `docs/build-profile.md`.
+- Self-hosted Azure Pipelines agent image (profile `ci-agent`, .NET 10 LTS SDK, JDK, Node,
+  sonar-scanner and dotnet-sonarscanner, pinned by checksum) with separate pull request and
+  main agents. See `docs/ci-agent.md`.
+- Pipeline templates for Azure DevOps and GitHub Actions (`templates/`). See
+  `docs/pipelines.md`.
+- Secrets handed over as files (`--secrets-file`, `<NAME>_FILE`).
+- `scripts/backup.sh` for DefectDojo backup and restore. See `docs/backup.md`.
+- Dependency update configuration for Renovate and Dependabot generated from
+  `config/dependency-updates.yaml`, checked by `python -m scripts.dependency_updates --check`.
+  See `docs/dependency-updates.md`.
+- End-to-end tests against a throw-away DefectDojo and synthetic fixture repositories.
+- `docs/known-limitations.md`.
+
+### Changed
+
+- **Finding identity no longer contains the line number** (SonarQube, Gitleaks and the text
+  based tools). The key of the SCA scanners is unchanged, except for copies of one manifest in
+  build output folders (see below). Existing tickets are found through the old key and
+  rewritten to the new one. One-time boundary: a finding whose line moved
+  between the last scan with the old version and the first scan with the new one is created
+  again and its old ticket is closed automatically. A rotated secret counts as a new finding.
+- Tickets of image findings are never closed by a run that did not scan images (image scan
+  switched off, or an executor without image scans).
+- The Trivy exclusions (`**/node_modules`, `**/.venv`, `**/build`, ...) now take effect for
+  the repository scan (`--skip-dirs` of `trivy fs`, list in `scripts/executors/base.py`), so
+  these folders are no longer scanned and results can become smaller. Image scans have no
+  exclusions: the Trivy configuration file no longer carries `skip-dirs`.
+- The same vulnerability in copies of one manifest in build output folders (`bin`, `obj`,
+  `publish`, `out`, `target`, `build`, `dist`) is one finding ("Also in: n more copies"). The
+  new key keeps the old keys of every copy as aliases, so tickets and accepted risks carry over.
+- Pull request runs (`--ci-pr`) never update a scanner database and need existing databases;
+  image scans are off unless `--image-scans` is given; a scanner that was asked for but is
+  not enabled fails the run instead of being skipped quietly. Trivy sends no version check
+  and no telemetry in any run.
+- The source is always scanned as a copy, never as a link. A scanner that reads no package
+  although the source holds manifests with dependencies fails the run (also in a normal
+  `make scan` run); manifests without dependencies are not expected to yield one.
+- `--ci` runs only on the configured default branch (`--branch`, `BUILD_SOURCEBRANCH` or
+  `GITHUB_REF`) and exits with code 1 elsewhere; the templates start the main job on that
+  branch only.
+- Pull request runs read only the SonarQube analysis of their own run (task id, latest
+  analysis checked before and after the export); the Azure example serializes them with an
+  environment lock, the GitHub template with a `concurrency` group.
+- `--scanner` given more than once adds up (earlier occurrences were dropped silently).
+- Scanner containers run as an unprivileged user (`SCANNER_UID`/`SCANNER_GID`) and the source
+  is mounted read-only; report directories are created by the host user.
+- All base images and downloaded tools are pinned by digest or checksum.
+- The SonarQube token is passed in the environment of the scanner container, not as an
+  argument.
+- `.github/dependabot.yml` and `renovate.json` are generated from
+  `config/dependency-updates.yaml` (default: both).
+
+### Security
+
+- Pull request jobs receive no tracker write credentials and no `NVD_API_KEY`; secrets
+  arrive as files that are deleted at start, and the process cannot be dumped.
+- The CI agent runs with a read-only root file system, no Docker socket and a token that
+  is kept from pipeline steps; the pull request agent mounts the scanner cache read-only.
+- Scanner configuration files of a scanned pull request (ignore lists, allow lists) are
+  not honoured in pull request runs.
+- `backup.sh restore` requires `--yes` (it overwrites the target instance) and verifies the
+  checksums first.
+
 ## [1.0.0] - unreleased
 
 First public release.

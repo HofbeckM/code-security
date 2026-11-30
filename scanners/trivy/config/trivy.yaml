@@ -14,6 +14,11 @@ ignore:
 
 # Scan options
 scan:
+  # Exclusions for the repository scan are not set here: this file is read by
+  # every subcommand, so they would also apply to ``trivy image``. They are
+  # passed on the command line of ``trivy fs`` (TRIVY_SKIP_DIRS in
+  # scripts/executors/base.py).
+
   # Container Image Scans
   image:
     # Scan layers individually
@@ -21,24 +26,6 @@ scan:
     # Search for secrets in the image
     secret: true
   
-  # Filesystem Scans
-  fs:
-    # Directories to skip
-    skip-dirs:
-      - ".git"
-      - "node_modules"
-      - "__pycache__"
-      - ".venv"
-      - "venv"
-      - "env"
-      - ".mypy_cache"
-      - ".pytest_cache"
-      - "htmlcov"
-      - "reports"
-      - "dist"
-      - "build"
-      - "*.egg-info"
-    
   # IaC Scans (Terraform, CloudFormation, Kubernetes)
   config:
     # Policy directory
@@ -50,7 +37,7 @@ format: json
 
 # Cache
 cache:
-  dir: /root/.cache/trivy
+  dir: /cache/trivy
 
 # Timeout
 timeout: 10m

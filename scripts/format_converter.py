@@ -18,6 +18,8 @@ import requests
 # Load .env
 from dotenv import load_dotenv
 
+from scripts import sonar_analysis
+
 load_dotenv()
 
 logger = logging.getLogger("format-converter")
@@ -262,6 +264,9 @@ def convert_sonarqube_to_generic(issues: list, output_file: Path) -> Path:
             "line": issue.get("line", 0),
             "date": _local_now().strftime("%Y-%m-%d"),
             "vuln_id_from_tool": issue.get("key", ""),
+            # Stable identity inputs (see scripts/finding_identity.py)
+            "rule": issue.get("rule", ""),
+            "hash": issue.get("hash", ""),
         }
 
         # CWE if present
@@ -316,6 +321,52 @@ def export_sonarqube_findings(
     except Exception as e:
         print(f"SonarQube export failed: {e}")
         return None
+
+
+def export_own_sonarqube_findings(
+    project_key: str,
+    output_dir: Path,
+    task_file: Path,
+    sonar_url: str | None = None,
+    sonar_token: str | None = None,
+) -> Path | None:
+    """
+    Exports the issues of the analysis that the run behind ``task_file`` uploaded.
+
+    For projects that other runs upload to as well (pull requests): the task of
+    ``report-task.txt`` names the analysis; it must be the latest one of the
+    project before and after the issues are read. Raises
+    ``SonarAnalysisError`` otherwise, never returns a foreign result. Returns
+    ``None`` if the analysis has no issues.
+    """
+    sonar_url = _normalize_sonar_url(
+        sonar_url or os.getenv("SONAR_HOST_URL", "http://localhost:9001")
+    )
+    sonar_token = sonar_token or os.getenv("SONAR_TOKEN", "")
+    analysis_id = sonar_analysis.own_analysis_id(
+        sonar_url, sonar_token, sonar_analysis.read_task_id(task_file), project_key
+    )
+    sonar_analysis.require_latest(
+        sonar_url, sonar_token, project_key, analysis_id, "before the export"
+    )
+    try:
+        issues = fetch_sonarqube_issues(project_key, sonar_url, sonar_token)
+    except requests.RequestException as exc:
+        raise sonar_analysis.SonarAnalysisError(
+            f"SonarQube issues not retrievable: {exc}"
+        ) from exc
+    sonar_analysis.require_latest(
+        sonar_url, sonar_token, project_key, analysis_id, "after the export"
+    )
+    if not issues:
+        return None
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_file = (
+        output_dir / f"sonarqube-{_local_now().strftime('%Y%m%d-%H%M%S')}.json"
+    )
+    convert_sonarqube_to_generic(issues, output_file)
+    return output_file
 
 
 def _cli() -> None:

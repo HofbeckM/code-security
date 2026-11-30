@@ -66,6 +66,12 @@ services:
   arq-worker:
     restart: unless-stopped
 
+  ci-agent:
+    restart: unless-stopped
+
+  ci-agent-main:
+    restart: unless-stopped
+
   mcp-server:
     restart: unless-stopped
     ports:

@@ -24,6 +24,8 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies (exactly as locked)
         run: uv sync --frozen --all-extras
+      - name: Update tool configuration is generated and in sync
+        run: uv run python -m scripts.dependency_updates --check
       - name: ruff
         run: uv run ruff check scripts utils tests scanners
       - name: black
@@ -31,19 +33,20 @@ jobs:
       - name: pylint
         run: PYTHONPATH=. uv run pylint scripts utils tests scanners/zap/scripts
       - name: pytest
-        run: uv run pytest tests -q -o addopts="" --cov=scripts --cov=utils --cov-report=term
+        run: uv run pytest tests -q -o addopts="" -m "not e2e" --cov=scripts --cov=utils --cov-report=term
 
   compose:
     name: Validate Compose files
     runs-on: ubuntu-latest
     env:
       REDIS_PASSWORD: ci-dummy
-      COMPOSE_PROFILES: faraday,sonarqube,dependency-check,zap,mcp,reports,registry,build-only
+      COMPOSE_PROFILES: faraday,sonarqube,dependency-check,zap,mcp,reports,registry,build-only,ci-agent
     steps:
       - uses: actions/checkout@v7
       - run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.local.yml config -q
       - run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.prod.yml config -q
-      - run: sh -n deployment/proxy/install-mcp-vhost.sh scanners/dependency-check/scripts/run-scan.sh deployment/faraday/*.sh
+      - run: sh -n deployment/proxy/install-mcp-vhost.sh scanners/dependency-check/scripts/run-scan.sh deployment/faraday/*.sh agent/fetch-verified.sh scripts/backup.sh
+      - run: bash -n agent/start.sh
 
   images:
     name: Build image ${{ matrix.image }}

@@ -22,6 +22,7 @@ tools keep their own licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.
 - [Configuration](#configuration)
 - [Ticket trackers](#ticket-trackers)
 - [Scanning](#scanning)
+- [CI integration](#ci-integration)
 - [MCP server](#mcp-server)
 - [Operations](#operations)
 - [Development and releases](#development-and-releases)
@@ -170,6 +171,13 @@ Variables named in `token_env` must be added to the `arq-worker` and
 | `FARADAY_PASSWORD` / `FARADAY_API_KEY` | Faraday access (`FARADAY_CONTAINER_URL` for an external server) |
 | `GITHUB_ISSUES_TOKEN`, `GITHUB_API_URL` | GitHub Issues tracker |
 | `DEFECTDOJO_URL`, `DEFECTDOJO_API_KEY` | DefectDojo tracker |
+| `DEFECTDOJO_READ_API_KEY` | local option for `--ci-pr`: key to read accepted risks. The open source edition has no real read-only role, so pipelines use `--accepted-keys-file` instead ([docs/ci-mode.md](docs/ci-mode.md)) |
+| `SCAN_EXECUTOR` | `docker` (default) or `native` (scanners from `PATH`) |
+| `SARIF_EXCLUDED_TOOLS` | tools left out of `merged.sarif` (default: same as `MCP_EXCLUDED_TOOLS`; `none` shows all) |
+| `SCANNER_UID` / `SCANNER_GID` | user of the unprivileged scanner containers (owner of `reports/`) |
+| `<NAME>_FILE`, `--secrets-file` | hand a secret to `scan.py` as a private file instead of an environment value (see below) |
+| `AZP_URL`, `AZP_POOL`, `AZP_POOL_MAIN`, `AZP_TOKEN`, `AZP_AGENT_NAME`, `AZP_ONCE` | CI agent registration ([docs/ci-agent.md](docs/ci-agent.md)) |
+| `AGENT_UID`/`AGENT_GID`, `AGENT_WORK_SIZE`, `AGENT_CACHE_HOST_DIR_MAIN`, `AGENT_NETWORK_NAME` | CI agent user, in-memory workspace size, cache directory, network |
 | `SONAR_TOKEN`, `SONAR_HOST_URL` | SonarQube |
 | `NVD_API_KEY`, `DC_*` | Dependency-Check data source |
 | `ZAP_API_KEY`, `ZAP_AUTH_*` | ZAP API key, optional Entra ID login for authenticated scans |
@@ -273,6 +281,50 @@ Dependency-Check chooses its NVD source automatically: `DC_NVD_DATAFEED` (own
 mirror) > `NVD_API_KEY` (NVD API) > the official data feed mirror of the
 project. *This product uses the NVD API but is not endorsed or certified by
 the NVD.*
+
+## CI integration
+
+CodeAnalytics can also run inside a pipeline on an already checked-out workspace, without
+cloning and without a long-running stack.
+
+- **CI modes.** `scan.py --ci` (main branch: scan, tracker sync, gate, SARIF) and
+  `scan.py --ci-pr` (pull request: scan, gate, SARIF, never writes to a tracker, never
+  updates a scanner database). See [docs/ci-mode.md](docs/ci-mode.md).
+- **Baseline gate.** A pull request fails only for findings it introduces compared with its
+  merge base, with a selectable gate policy. Finding identity does not depend on line
+  numbers. See [docs/baseline-gate.md](docs/baseline-gate.md).
+- **SARIF.** Every run writes `reports/<project>/merged.sarif` (SARIF 2.1.0) for code
+  scanning views; `SARIF_EXCLUDED_TOOLS` controls which tools are included.
+- **Executors.** `SCAN_EXECUTOR=docker` uses the scanner containers, `native` runs the
+  scanners as programs from `PATH`; the scanner containers run without root
+  (`SCANNER_UID`/`SCANNER_GID`, see [docs/hardening.md](docs/hardening.md)).
+- **CI agent.** A self-hosted Azure Pipelines agent image (profile `ci-agent`) with the
+  scanners and the .NET, JDK and Node toolchains, no Docker socket, separate agents for pull
+  request and main jobs. See [docs/ci-agent.md](docs/ci-agent.md).
+- **Build profile.** `.codeanalytics.yml` can name a build command so that .NET, Java and
+  Node projects are restored/built before the scan; it runs without a shell, with a cleaned
+  environment and a time limit. See [docs/build-profile.md](docs/build-profile.md).
+- **Pipeline templates.** Ready-made Azure DevOps and GitHub Actions templates under
+  `templates/`. See [docs/pipelines.md](docs/pipelines.md).
+- **Secrets as files.** `--secrets-file` or `<NAME>_FILE` hand secrets to `scan.py` as
+  private files that are read and deleted at start, so the build started by the scan
+  cannot read them from the environment.
+- **Backup.** `scripts/backup.sh` saves and restores a DefectDojo instance, see
+  [docs/backup.md](docs/backup.md).
+- **Dependency updates.** `config/dependency-updates.yaml` selects Renovate, Dependabot,
+  both or none; the configuration files are generated. See
+  [docs/dependency-updates.md](docs/dependency-updates.md).
+- **Limits.** [docs/known-limitations.md](docs/known-limitations.md) lists what is known
+  and not yet measured.
+
+Cost note: the pipeline templates use the minutes of the project that runs them (hosted
+runners) or no minutes at all (self-hosted pool). The agent runs on your own hardware.
+This repository itself adds no automatically triggered workflow for them and does not build
+the agent image in its CI.
+
+Before the first `docker compose up`, create `data/`, `repos/` and `reports/` as your own
+user (`mkdir -p data repos reports`). If Docker creates them, they belong to root and the
+containers that run as your user cannot write to them (for example the MCP audit log).
 
 ## MCP server
 

@@ -16,6 +16,9 @@
 #                  If set -> always used (e.g. internal mirror).
 #                  Empty + no API key -> official Dependency-Check mirror.
 #   DC_NO_UPDATE   "true" -> --noupdate (only uses the existing NVD cache)
+#   DC_OFFLINE     "true" -> additionally switches off the analyzers that ask
+#                  a remote service (Central, OSS Index, Node/Yarn/Pnpm audit,
+#                  known-exploited feed); set for frozen (pull request) runs
 #   DC_EXTRA_ARGS  Additional arguments for dependency-check.sh
 #   DC_SCAN_PATH   Overrides the scan path (default /scan/<project>)
 #   DC_OUT_DIR     Overrides the report directory
@@ -67,7 +70,24 @@ if [ -n "${DC_NVD_DATAFEED:-}" ]; then
     set -- "$@" --nvdDatafeed "$DC_NVD_DATAFEED"
     echo "[dependency-check] NVD source: datafeed $DC_NVD_DATAFEED"
 elif [ -n "${NVD_API_KEY:-}" ]; then
-    set -- "$@" --nvdApiKey "$NVD_API_KEY"
+    # The key goes into a property file (mode 0600), not into the argument
+    # list: arguments are visible in the process list and the command line is
+    # logged below.
+    # The template ends in XXXXXX because the BusyBox mktemp of this image
+    # rejects anything else. Without a property file the scan must not start.
+    PROPERTY_FILE="$(umask 077 && mktemp /tmp/dc-props.XXXXXX)" || PROPERTY_FILE=""
+    if [ -z "$PROPERTY_FILE" ] || [ ! -f "$PROPERTY_FILE" ]; then
+        echo "[dependency-check] ERROR: cannot create the property file" \
+             "for the NVD API key (mktemp failed); not starting the scan." >&2
+        exit 1
+    fi
+    trap 'rm -f "$PROPERTY_FILE"' EXIT
+    if ! printf 'nvd.api.key=%s\n' "$NVD_API_KEY" > "$PROPERTY_FILE"; then
+        echo "[dependency-check] ERROR: cannot write the property file" \
+             "for the NVD API key; not starting the scan." >&2
+        exit 1
+    fi
+    set -- "$@" --propertyfile "$PROPERTY_FILE"
     echo "[dependency-check] NVD source: REST API (NVD_API_KEY set)"
 else
     set -- "$@" --nvdDatafeed "$DEFAULT_NVD_DATAFEED"
@@ -77,9 +97,22 @@ else
          "NVD API: https://nvd.nist.gov/developers/request-an-api-key" >&2
 fi
 
+NO_UPDATE=false
 case "${DC_NO_UPDATE:-false}" in
-    true | TRUE | 1 | yes) set -- "$@" --noupdate ;;
+    true | TRUE | 1 | yes) NO_UPDATE=true ;;
 esac
+OFFLINE=false
+case "${DC_OFFLINE:-false}" in
+    true | TRUE | 1 | yes) OFFLINE=true NO_UPDATE=true ;;
+esac
+if [ "$NO_UPDATE" = true ]; then
+    set -- "$@" --noupdate
+fi
+
+if [ "$OFFLINE" = true ]; then
+    set -- "$@" --disableCentral --disableOssIndex --disableNodeAudit \
+        --disableYarnAudit --disablePnpmAudit --disableKnownExploited
+fi
 
 # shellcheck disable=SC2086 # DC_EXTRA_ARGS is meant to be word-split
 set -- "$@" ${DC_EXTRA_ARGS:-}

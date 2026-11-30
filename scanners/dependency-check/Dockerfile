@@ -6,7 +6,7 @@
 # artifacts against the NVD via CPE/package URL and thus also finds e.g.
 # vendored binaries/JARs that are not listed in any lockfile.
 # =============================================================================
-FROM owasp/dependency-check:13.0.0
+FROM owasp/dependency-check:13.0.0@sha256:0e8f69ad5b00d62000937f4e57189812343f6903d9c83ee712012d51542a020a
 
 LABEL maintainer="DevSecOps Team"
 LABEL description="OWASP Dependency-Check scanner for SCA/CVE scans"
@@ -66,6 +66,11 @@ COPY scanners/dependency-check/scripts/run-scan.sh /scanner/run-scan.sh
 # Strip CRLF: without .gitattributes a Windows checkout may deliver the file
 # with CRLF, which makes the shell fail with "/bin/sh^M: not found".
 RUN sed -i 's/\r$//' /scanner/run-scan.sh && chmod 0755 /scanner/run-scan.sh
+
+# The NVD cache is world-writable so that a named volume mounted there is
+# writable for any SCANNER_UID the container is started with (docker-compose.yml
+# runs it as SCANNER_UID:SCANNER_GID like the other scanners).
+RUN chmod 0777 /usr/share/dependency-check/data
 
 USER dependencycheck
 WORKDIR /scanner

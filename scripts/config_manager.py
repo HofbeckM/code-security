@@ -5,12 +5,18 @@ Configuration manager for CodeAnalytics.
 Loads and manages the central configuration from config/repositories.yaml.
 """
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from scripts.build_profile import (
+    BuildProfile,
+    BuildProfileError,
+    parse_build_profile,
+)
 from utils.helpers import setup_logging
 
 logger = setup_logging("config-manager")
@@ -19,6 +25,93 @@ logger = setup_logging("config-manager")
 PROJECT_ROOT = Path(__file__).parent.parent
 CONFIG_DIR = PROJECT_ROOT / "config"
 DEFAULT_CONFIG_FILE = CONFIG_DIR / "repositories.yaml"
+
+
+# ==========================================================================
+# Project file of a scanned repository (CI modes)
+# ==========================================================================
+
+PROJECT_FILE_NAME = ".codeanalytics.yml"
+# Keys read from the project file. Everything else is ignored with a warning;
+# quality gate settings are never taken from the scanned repository because
+# whoever changes the code under test must not be able to relax the gate.
+PROJECT_FILE_KEYS = ("project", "build_profile")
+_PROJECT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def valid_project_name(name: str) -> bool:
+    """Project names become directory names - no separators, no dots only."""
+    return bool(_PROJECT_NAME.fullmatch(name)) and not set(name) <= {"."}
+
+
+def _is_gate_key(key: str) -> bool:
+    lowered = key.lower()
+    return "gate" in lowered or lowered.startswith("max_") or lowered.endswith("_max")
+
+
+@dataclass
+class ProjectFile:
+    """Content of .codeanalytics.yml: project name and build profile."""
+
+    project: str = ""
+    build_profile: BuildProfile | None = None
+    warnings: list[str] = field(default_factory=list)
+    # A broken build profile stops the run (fail closed), unlike other keys.
+    errors: list[str] = field(default_factory=list)
+
+
+def load_project_file(source: Path) -> ProjectFile:
+    """
+    Reads the optional project file of a scanned checkout.
+
+    Only the project name and the build profile are used. A quality gate
+    setting in this file is ignored and reported in ProjectFile.warnings.
+    """
+    path = source / PROJECT_FILE_NAME
+    result = ProjectFile()
+    if not path.is_file():
+        return result
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        result.warnings.append(f"{PROJECT_FILE_NAME} unreadable, ignored: {exc}")
+        return result
+    if data is None:
+        return result
+    if not isinstance(data, dict):
+        result.warnings.append(f"{PROJECT_FILE_NAME} is not a mapping, ignored")
+        return result
+    for key, value in data.items():
+        key = str(key)
+        if key == "build_profile":
+            try:
+                result.build_profile = parse_build_profile(value)
+            except BuildProfileError as exc:
+                result.errors.append(f"{PROJECT_FILE_NAME}: {exc}")
+        elif key in PROJECT_FILE_KEYS:
+            if isinstance(value, str):
+                setattr(result, key, value.strip())
+            else:
+                result.warnings.append(f"{PROJECT_FILE_NAME}: '{key}' must be text")
+        elif _is_gate_key(key):
+            result.warnings.append(
+                f"{PROJECT_FILE_NAME}: '{key}' ignored - quality gate settings "
+                "come from the command line only"
+            )
+        else:
+            result.warnings.append(f"{PROJECT_FILE_NAME}: unknown key '{key}' ignored")
+    return result
+
+
+def _parse_repo_build_profile(key: str, repo_data: dict) -> BuildProfile | None:
+    """Build profile of a configured repository; a broken one is a config error."""
+    raw = repo_data.get("build_profile")
+    if raw is None:
+        return None
+    try:
+        return parse_build_profile(raw)
+    except BuildProfileError as exc:
+        raise ValueError(f"repository '{key}': {exc}") from exc
 
 
 @dataclass
@@ -74,6 +167,8 @@ class RepositoryConfig:  # pylint: disable=too-many-instance-attributes
     github_repository: str = ""
     # DefectDojo product name ("" = repository name)
     defectdojo_product: str = ""
+    # Build command observed by compiled analysis (None = plain scanner run)
+    build_profile: BuildProfile | None = None
 
     def __post_init__(self):
         if not self.faraday_workspace:
@@ -270,6 +365,7 @@ class ConfigManager:
                 trackers=list(repo_data.get("trackers") or []),
                 github_repository=repo_data.get("github_repository") or "",
                 defectdojo_product=repo_data.get("defectdojo_product") or "",
+                build_profile=_parse_repo_build_profile(key, repo_data),
             )
 
     def _parse_quality_gates(self) -> None:
@@ -350,6 +446,11 @@ class ConfigManager:
     def notifications(self) -> NotificationConfig:
         """Returns the notification configuration."""
         return self._notifications
+
+    @property
+    def quality_gates(self) -> dict[str, QualityGateConfig]:
+        """Returns the configured quality gates by name."""
+        return self._quality_gates
 
     @property
     def trackers(self) -> TrackerConfig:

@@ -17,6 +17,15 @@ import re
 from pathlib import Path
 from urllib.parse import unquote
 
+from scripts.finding_identity import (
+    alias_list,
+    gitleaks_key,
+    legacy_key,
+    number_duplicates,
+    sca_key,
+    sonar_key,
+    text_key,
+)
 from utils.helpers import osv_severity, setup_logging
 
 logger = setup_logging("findings")
@@ -29,6 +38,16 @@ AUTO_CLOSE_MARKER = "auto-closed: no longer reported by the scan"
 
 # Hint for manually closed findings that the scan still reports.
 RECHECK_HINT = "Recheck: finding is still reported by the scan"
+
+# Key of the Trivy report that lists the scanned images. Only a report that has
+# it covers the image findings; without it (no image scan, e.g. the native
+# executor) the tickets of image findings must not be closed.
+IMAGE_SUMMARY_KEY = "CodeAnalyticsImages"
+
+# Pseudo tool: "the image results of the Trivy report are complete". Tickets of
+# image findings need it in addition to "trivy" (see _vuln_tools).
+TRIVY_IMAGES_TOOL = "trivy_images"
+IMAGE_TARGET_MARKER = "**Target:** image:"
 
 # Maps existing Faraday vulns to a tool via the parsers' name prefix.
 NAME_PREFIX_TO_TOOL = {
@@ -54,12 +73,10 @@ def generate_dedup_key(tool: str, vuln_id: str, file_path: str, line: int = 0) -
     """
     Generates a unique deduplication key for a finding.
 
-    The key is a SHA256 hash of tool + VulnID + FilePath + Line.
-    It allows repeated scans to check whether the finding has
-    already been imported.
+    The key is a SHA256 hash of tool + VulnID + FilePath + Line. It is the
+    SCA key and the legacy key of all other tools (see finding_identity).
     """
-    raw = f"{tool}|{vuln_id}|{file_path}|{line}"
-    return hashlib.sha256(raw.encode()).hexdigest()
+    return legacy_key(tool, vuln_id, file_path, line)
 
 
 def _short_hash(value: str) -> str:
@@ -141,32 +158,61 @@ def _advisory_fields(
     }
 
 
+# Folders that hold build output. A package that a build copies into several of
+# them (one dependency manifest per output folder) is one incident, not one per
+# copy.
+BUILD_OUTPUT_DIRS = frozenset(
+    {"bin", "obj", "publish", "out", "dist", "build", "target"}
+)
+BUILD_OUTPUT_LOCATION = "<build-output>"
+
+
+def _canonical_file(path: str) -> str:
+    """The path of a finding, or one shared name for all build output copies."""
+    if BUILD_OUTPUT_DIRS.intersection(path.replace("\\", "/").split("/")[:-1]):
+        return BUILD_OUTPUT_LOCATION
+    return path
+
+
 def _incident_location(finding: dict) -> str:
+    return _incident_location_of(
+        finding["_location_file"], finding["_package"], finding["_version"]
+    )
+
+
+def _incident_location_of(file_path: str, package: str, version: str) -> str:
+    return "|".join((_canonical_file(file_path), _norm_package(package), version))
+
+
+def _own_path_location(member: dict) -> str:
+    """The incident location a copy had before build output copies were merged."""
     return "|".join(
         (
-            finding["_location_file"],
-            _norm_package(finding["_package"]),
-            finding["_version"],
+            member["_location_file"],
+            _norm_package(member["_package"]),
+            member["_version"],
         )
     )
 
 
 def _merge_group(members: list[dict]) -> dict:
     members = sorted(members, key=lambda m: CVE_TOOLS.index(m["_tool"]))
-    first = members[0]
     tools = list(dict.fromkeys(m["_tool"] for m in members))
     ids = {a for m in members for a in m["_advisories"]}
     cves = sorted(i for i in ids if _CVE_ID_RE.match(i))
     others = sorted(ids - set(cves), key=lambda i: (not i.startswith("GHSA-"), i))
     primary = (cves or others)[0]
-    location = _incident_location(first)
-    key = generate_dedup_key("cve", primary, location)
+    # The first of several build output copies (by path) names the incident.
+    anchor = min(members, key=lambda m: m["_location_file"])
+    location = _incident_location(anchor)
+    key = sca_key("cve", primary, location)
 
     file_path, package, version = (
-        first["_location_file"],
-        first["_package"],
-        first["_version"],
+        anchor["_location_file"],
+        anchor["_package"],
+        anchor["_version"],
     )
+    copies = sorted({m["_location_file"] for m in members} - {file_path})
     fixed = next((m["_fixed"] for m in members if m["_fixed"]), "")
     title = next(
         (m["_title"] for m in members if m["_title"] and m["_title"] not in ids),
@@ -185,6 +231,8 @@ def _merge_group(members: list[dict]) -> dict:
         f"**Target:** {file_path}",
         f"**Package:** {package} {version}".rstrip(),
     ]
+    if copies:
+        desc_parts.append(f"**Also in:** {len(copies)} more copies in build output")
     if fixed:
         desc_parts.append(f"**Fixed in:** {fixed}")
     if details:
@@ -194,7 +242,14 @@ def _merge_group(members: list[dict]) -> dict:
     # Aliases: previous individual tickets of the tools and incident keys under
     # a different lead ID (e.g. GHSA before the CVE was assigned).
     alias_keys = set(member_keys) | {
-        generate_dedup_key("cve", advisory, location) for advisory in ids
+        sca_key("cve", advisory, location) for advisory in ids
+    }
+    # Tickets and accepted risks of the time before build output copies were
+    # merged are keyed by the real path of each copy.
+    alias_keys |= {
+        sca_key("cve", advisory, _own_path_location(m))
+        for m in members
+        for advisory in ids
     }
     alias_keys.discard(key)
 
@@ -273,12 +328,8 @@ def _ticket_incident_keys(vuln: dict) -> set[str]:
             if ": " in line
         )
     }
-    location = "|".join(
-        (
-            data.get("Target", ""),
-            _norm_package(data.get("Package", "")),
-            data.get("Installed", ""),
-        )
+    location = _incident_location_of(
+        data.get("Target", ""), data.get("Package", ""), data.get("Installed", "")
     )
     ids: set[str] = set()
     for label in ("CVE", "Advisories"):
@@ -289,7 +340,7 @@ def _ticket_incident_keys(vuln: dict) -> set[str]:
                 for part in match.group(1).split(",")
                 if part.strip() not in ("", "-")
             }
-    return {generate_dedup_key("cve", advisory, location) for advisory in ids}
+    return {sca_key("cve", advisory, location) for advisory in ids}
 
 
 # ==============================================================================
@@ -326,7 +377,7 @@ def parse_trivy_findings(report_path: Path) -> list[dict]:
             fixed = vuln.get("FixedVersion", "")
             title = vuln.get("Title", vuln_id)
 
-            dedup = generate_dedup_key("trivy", vuln_id, target)
+            dedup = sca_key("trivy", vuln_id, target)
 
             desc_parts = [
                 "**Tool:** Trivy",
@@ -385,7 +436,7 @@ def parse_osv_findings(report_path: Path) -> list[dict]:
                 summary = vuln.get("summary", vuln_id)
                 aliases = vuln.get("aliases", [])
 
-                dedup = generate_dedup_key("osv", vuln_id, source_path)
+                dedup = sca_key("osv", vuln_id, source_path)
 
                 desc_parts = [
                     "**Tool:** OSV Scanner",
@@ -479,7 +530,7 @@ def _dependency_check_vuln_to_finding(
         "data": f"Package: {package_id}\nFile: {file_path}\nCVSS: {score}",
         "refs": refs[:5],
         "external_id": vuln_id,
-        "_dedup_key": generate_dedup_key("dependency_check", vuln_id, file_path),
+        "_dedup_key": sca_key("dependency_check", vuln_id, file_path),
         "_tool": "dependency_check",
         "_file": file_path,
         **_advisory_fields(
@@ -546,6 +597,44 @@ def redact_secret(item: dict) -> str:
     return match[:80] + "..." if len(match) > 80 else match
 
 
+def _number_duplicate_findings(findings: list[dict]) -> list[dict]:
+    """Gives identical keys within one report distinct keys (see identity)."""
+    keys = number_duplicates(
+        [f["_dedup_key"] for f in findings], [f.pop("_line", 0) for f in findings]
+    )
+    for finding, key in zip(findings, keys):
+        finding["_alias_keys"] = alias_list(key, *finding.get("_alias_keys", []))
+        finding["_dedup_key"] = key
+    return findings
+
+
+def _entropy_of(item: dict) -> float | None:
+    """Entropy reported by Gitleaks for the secret (None if missing)."""
+    try:
+        return float(item["Entropy"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+_NATIVE_REPOS_DIR = Path(__file__).resolve().parent.parent / "repos"
+
+
+def _gitleaks_repo_relative(path: str) -> str:
+    """Repo-relative file of a Gitleaks finding.
+
+    Gitleaks reports the scanned path as given: ``/scan/<project>/<file>`` in
+    the scanner container, ``<repos dir>/<project>/<file>`` for the native
+    executor. The identity of a finding must not depend on the executor or on
+    the project folder, so only the part inside the repository is kept.
+    """
+    text = str(path)
+    docker_style = re.match(r"^/?scan/[^/]+/(.+)$", text)
+    if docker_style:
+        return docker_style.group(1)
+    native_style = re.match(rf"^{re.escape(str(_NATIVE_REPOS_DIR))}/[^/]+/(.+)$", text)
+    return native_style.group(1) if native_style else text
+
+
 def parse_gitleaks_findings(report_path: Path) -> list[dict]:
     """Parses a Gitleaks JSON report."""
     with open(report_path, encoding="utf-8") as f:
@@ -557,7 +646,8 @@ def parse_gitleaks_findings(report_path: Path) -> list[dict]:
     findings = []
     for item in data:
         rule_id = item.get("RuleID", "secret")
-        file_path = item.get("File", "unknown")
+        reported_path = item.get("File", "unknown")
+        file_path = _gitleaks_repo_relative(reported_path)
         line = item.get("StartLine", 0)
         fingerprint = item.get("Fingerprint", "")
 
@@ -566,7 +656,17 @@ def parse_gitleaks_findings(report_path: Path) -> list[dict]:
         if "password" in rule_id.lower() or "api-key" in rule_id.lower():
             severity = "critical"
 
-        dedup = generate_dedup_key("gitleaks", fingerprint or rule_id, file_path, line)
+        dedup = gitleaks_key(
+            rule_id,
+            file_path,
+            _entropy_of(item),
+            redact_secret(item),
+        )
+        legacy = legacy_key("gitleaks", fingerprint or rule_id, reported_path, line)
+        # Keys of tickets created while the container path was part of the key
+        path_alias = gitleaks_key(
+            rule_id, reported_path, _entropy_of(item), redact_secret(item)
+        )
 
         desc_parts = [
             "**Tool:** Gitleaks",
@@ -586,12 +686,15 @@ def parse_gitleaks_findings(report_path: Path) -> list[dict]:
                 "data": f"Rule: {rule_id}\nFile: {file_path}\nLine: {line}",
                 "refs": ["https://cwe.mitre.org/data/definitions/798.html"],
                 "external_id": fingerprint or f"gitleaks-{rule_id}-{line}",
+                "_rule": rule_id,
                 "_dedup_key": dedup,
+                "_alias_keys": alias_list(dedup, legacy, path_alias),
                 "_tool": "gitleaks",
                 "_file": file_path,
+                "_line": int(line or 0),
             }
         )
-    return findings
+    return _number_duplicate_findings(findings)
 
 
 def parse_sonarqube_findings(report_path: Path) -> list[dict]:
@@ -628,6 +731,8 @@ def parse_sonarqube_findings(report_path: Path) -> list[dict]:
             severity = sev_map.get(sev, "med")
             title = issue.get("title", vuln_id)
             description = issue.get("description", "")
+            rule = issue.get("rule") or vuln_id
+            message = title
         else:
             # Raw SonarQube issue format
             vuln_id = issue.get("key", issue.get("rule", ""))
@@ -637,6 +742,8 @@ def parse_sonarqube_findings(report_path: Path) -> list[dict]:
             raw_sev = issue.get("severity", "MAJOR")
             severity = severity_map.get(raw_sev, "med")
             title = issue.get("message", vuln_id)[:120]
+            rule = issue.get("rule") or vuln_id
+            message = issue.get("message", "")
             description = (
                 f"**Rule:** {issue.get('rule', '')}\n"
                 f"**Type:** {issue.get('type', '')}\n"
@@ -645,7 +752,8 @@ def parse_sonarqube_findings(report_path: Path) -> list[dict]:
                 f"**Effort:** {issue.get('effort', 'N/A')}"
             )
 
-        dedup = generate_dedup_key("sonarqube", vuln_id, file_path, line)
+        dedup = sonar_key(rule, file_path, str(issue.get("hash") or ""), message)
+        legacy = legacy_key("sonarqube", vuln_id, file_path, line)
 
         desc_full = (
             f"**Tool:** SonarQube\n**File:** {file_path}"
@@ -661,11 +769,20 @@ def parse_sonarqube_findings(report_path: Path) -> list[dict]:
                 "refs": [],
                 "external_id": vuln_id,
                 "_dedup_key": dedup,
+                "_alias_keys": alias_list(dedup, legacy),
                 "_tool": "sonarqube",
                 "_file": file_path,
+                "_line": int(line or 0),
             }
         )
-    return findings
+    return _number_duplicate_findings(findings)
+
+
+def _text_identity(rule: str, file_path: str, text: str, legacy_item: str) -> dict:
+    """Identity fields (key + legacy alias) of a tool without stable IDs."""
+    key = text_key("unused_deps", rule, file_path, text)
+    legacy = legacy_key("unused_deps", rule, legacy_item)
+    return {"_dedup_key": key, "_alias_keys": alias_list(key, legacy)}
 
 
 def parse_depcheck_findings(data: dict) -> list[dict]:
@@ -678,7 +795,7 @@ def parse_depcheck_findings(data: dict) -> list[dict]:
             "devDependencies", []
         ):
             item = f"{project_dir}: {dep}"
-            dedup = generate_dedup_key("unused_deps", "depcheck-unused", item)
+            identity = _text_identity("depcheck-unused", project_dir, dep, item)
             findings.append(
                 {
                     "name": f"[UnusedDeps] Unused npm dependency: {dep}",
@@ -695,7 +812,8 @@ def parse_depcheck_findings(data: dict) -> list[dict]:
                     ),
                     "refs": [],
                     "external_id": f"depcheck-unused-{_short_hash(item)}",
-                    "_dedup_key": dedup,
+                    "_rule": "depcheck-unused",
+                    **identity,
                     "_tool": "unused_deps",
                     "_file": project_dir,
                 }
@@ -703,7 +821,7 @@ def parse_depcheck_findings(data: dict) -> list[dict]:
 
         for dep in project_result.get("missing", []):
             item = f"{project_dir}: {dep}"
-            dedup = generate_dedup_key("unused_deps", "depcheck-missing", item)
+            identity = _text_identity("depcheck-missing", project_dir, dep, item)
             findings.append(
                 {
                     "name": f"[UnusedDeps] Missing npm dependency: {dep}",
@@ -720,7 +838,8 @@ def parse_depcheck_findings(data: dict) -> list[dict]:
                     ),
                     "refs": [],
                     "external_id": f"depcheck-missing-{_short_hash(item)}",
-                    "_dedup_key": dedup,
+                    "_rule": "depcheck-missing",
+                    **identity,
                     "_tool": "unused_deps",
                     "_file": project_dir,
                 }
@@ -756,7 +875,9 @@ def parse_unused_deps_findings(report_path: Path) -> list[dict]:
     # pip-check-reqs: missing / unused dependencies
     pip_data = data.get("pip_check_reqs", {})
     for item in pip_data.get("missing", []):
-        dedup = generate_dedup_key("unused_deps", "missing-dep", item)
+        # pip-check-reqs: "app/main.py:3 dist=requests module=requests"
+        source_file = item.partition(":")[0] if ":" in item else ""
+        identity = _text_identity("missing-dep", source_file, item, item)
         findings.append(
             {
                 "name": f"[UnusedDeps] Missing dependency: {item[:100]}",
@@ -769,14 +890,15 @@ def parse_unused_deps_findings(report_path: Path) -> list[dict]:
                 "data": f"Category: missing_dep\nDetail: {item}",
                 "refs": [],
                 "external_id": f"unused-deps-missing-{_short_hash(item)}",
-                "_dedup_key": dedup,
+                "_rule": "unused-deps-missing",
+                **identity,
                 "_tool": "unused_deps",
                 "_file": item,
             }
         )
 
     for item in pip_data.get("unused", []):
-        dedup = generate_dedup_key("unused_deps", "unused-dep", item)
+        identity = _text_identity("unused-dep", "", item, item)
         findings.append(
             {
                 "name": f"[UnusedDeps] Unused dependency: {item[:100]}",
@@ -789,7 +911,8 @@ def parse_unused_deps_findings(report_path: Path) -> list[dict]:
                 "data": f"Category: unused_dep\nDetail: {item}",
                 "refs": [],
                 "external_id": f"unused-deps-unused-{_short_hash(item)}",
-                "_dedup_key": dedup,
+                "_rule": "unused-deps-unused",
+                **identity,
                 "_tool": "unused_deps",
                 "_file": item,
             }
@@ -818,7 +941,7 @@ def parse_unused_deps_findings(report_path: Path) -> list[dict]:
                     file_path = parts[0]
                     line = int(parts[1].strip())
 
-            dedup = generate_dedup_key("unused_deps", f"vulture-{category}", item)
+            identity = _text_identity(f"vulture-{category}", file_path, item, item)
             label = category.replace("_", " ").title()
             findings.append(
                 {
@@ -834,16 +957,18 @@ def parse_unused_deps_findings(report_path: Path) -> list[dict]:
                     "data": f"Category: {category}\nFile: {file_path}\nLine: {line}",
                     "refs": [],
                     "external_id": f"vulture-{category}-{_short_hash(item)}",
-                    "_dedup_key": dedup,
+                    "_rule": f"vulture-{category}",
+                    **identity,
                     "_tool": "unused_deps",
                     "_file": file_path,
+                    "_line": line,
                 }
             )
 
     # depcheck: unused/missing npm dependencies (Node.js)
     findings.extend(parse_depcheck_findings(data))
 
-    return findings
+    return _number_duplicate_findings(findings)
 
 
 # ==============================================================================
@@ -881,12 +1006,21 @@ def _vuln_tool(vuln: dict) -> str:
 
 
 def _vuln_tools(vuln: dict) -> set[str]:
-    """All tools from the name prefixes ('[Trivy][OSV] ...' -> trivy, osv)."""
+    """
+    All tools from the name prefixes ('[Trivy][OSV] ...' -> trivy, osv).
+
+    A ticket of a Trivy image finding (its description names an ``image:``
+    target) also needs the pseudo tool ``trivy_images``.
+    """
     match = re.match(r"^((?:\[[A-Za-z]+\])+)", str(vuln.get("name", "")))
     if not match:
         return set()
     prefixes = re.findall(r"\[[A-Za-z]+\]", match.group(1))
-    return {NAME_PREFIX_TO_TOOL[p] for p in prefixes if p in NAME_PREFIX_TO_TOOL}
+    tools = {NAME_PREFIX_TO_TOOL[p] for p in prefixes if p in NAME_PREFIX_TO_TOOL}
+    desc = str(vuln.get("desc") or vuln.get("description") or "")
+    if "trivy" in tools and IMAGE_TARGET_MARKER in desc:
+        tools.add(TRIVY_IMAGES_TOOL)
+    return tools
 
 
 def _tools_complete(vuln: dict, complete_tools: set[str]) -> bool:
@@ -950,6 +1084,7 @@ def _zap_finding(target: str, alerts: list[dict]) -> dict:
         *url_lines,
     ]
     refs = [r.strip() for r in str(first.get("reference") or "").split() if r.strip()]
+    zap_key = text_key("zap", plugin, target, str(name))
     return {
         "name": f"[ZAP] {name} ({target})",
         "desc": "\n".join(desc_parts),
@@ -957,7 +1092,8 @@ def _zap_finding(target: str, alerts: list[dict]) -> dict:
         "data": f"Rule: {plugin}\nTarget: {target}",
         "refs": refs[:10],
         "external_id": f"ZAP-{plugin}",
-        "_dedup_key": generate_dedup_key("zap", plugin, target),
+        "_dedup_key": zap_key,
+        "_alias_keys": alias_list(zap_key, legacy_key("zap", plugin, target)),
         "_tool": "zap",
         "_file": target,
     }
@@ -993,6 +1129,15 @@ PARSERS = {
 }
 
 
+def _covers_images(trivy_report: Path) -> bool:
+    """True if the Trivy report includes the result of an image scan."""
+    try:
+        data = json.loads(trivy_report.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and IMAGE_SUMMARY_KEY in data
+
+
 def _parse_reports(reports_path: Path) -> tuple[list[dict], dict[str, int], set[str]]:
     """Parses the latest reports of all scanners.
 
@@ -1020,6 +1165,8 @@ def _parse_reports(reports_path: Path) -> tuple[list[dict], dict[str, int], set[
             tool_counts[scanner_name] = len(findings)
             all_findings.extend(findings)
             complete_tools.add(scanner_name)
+            if scanner_name == "trivy" and _covers_images(report):
+                complete_tools.add(TRIVY_IMAGES_TOOL)
             logger.info("  -> %d findings from %s", len(findings), scanner_name)
         # A broken report must not block the other scanners
         # pylint: disable-next=broad-exception-caught

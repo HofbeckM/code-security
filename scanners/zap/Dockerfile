@@ -2,7 +2,7 @@
 # OWASP ZAP DAST Scanner Container
 # =============================================================================
 # 2.15.0 is based on Debian 11, whose packages were removed from the security pool.
-FROM zaproxy/zap-stable:20260807
+FROM zaproxy/zap-stable:20260807@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef
 
 LABEL maintainer="DevSecOps Team"
 LABEL description="OWASP ZAP for dynamic application security testing"
@@ -20,10 +20,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     jq \
     libbrotli1 \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /zap/reports && chown zap:zap /zap/reports
+    && mkdir -p /zap/reports /zap/home && chown zap:zap /zap/reports \
+    && chmod 0777 /zap/home
 
 # Copy custom scripts
 COPY scripts/ /zap/scripts/
+
+# ZAP keeps its home (settings, root CA, session) in /zap/home, which is
+# writable for any UID (docker-compose.yml runs ZAP as SCANNER_UID:SCANNER_GID,
+# and passes -dir /zap/home). HOME points there so that the Selenium cache and
+# the Java preferences of an arbitrary UID have a writable place too.
+ENV HOME=/zap/home
 
 USER zap
 

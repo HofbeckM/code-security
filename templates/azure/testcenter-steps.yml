@@ -1,0 +1,166 @@
+# Steps of one Testcenter scan. Include them from a job of your pipeline:
+#
+#   steps:
+#     - template: templates/azure/testcenter-steps.yml@testcenter
+#       parameters:
+#         mode: main          # or: pr
+#         project: my-app
+#
+# The job must run on a self-hosted agent (see docs/pipelines.md): the template
+# expects the Testcenter in `testcenterDir` (the agent image has it in
+# /opt/testcenter) and never asks for a Microsoft-hosted pool.
+#
+# main  Scan, sync with DefectDojo, SARIF, accepted-keys.json as artifact.
+#       Secrets (variable group of the main job): SonarToken, DefectDojoApiKey,
+#       NvdApiKey.
+# pr    Scan against the merge base, SARIF, gate on new findings only. Takes the
+#       accepted risks from the artifact of the last main run. The job needs no
+#       DefectDojo key and no NVD key and must not get one.
+parameters:
+  - name: mode
+    type: string
+    values: [main, pr]
+  - name: project
+    type: string
+  - name: testcenterDir
+    type: string
+    default: /opt/testcenter
+  # SonarQube analysis: needs the variable SonarToken in the job
+  - name: useSonar
+    type: boolean
+    default: false
+  # main only: the DefectDojo base URL (not a secret) and the NVD key switch
+  - name: defectdojoUrl
+    type: string
+    default: ''
+  - name: useNvdKey
+    type: boolean
+    default: false
+  # pr only: the branch to compare with and the pipeline that produces the keys
+  - name: baselineRef
+    type: string
+    default: origin/$(System.PullRequest.TargetBranchName)
+  - name: mainPipelineId
+    type: string
+    default: ''
+  # Extra options of scan.py, e.g. --quality-gate strict
+  - name: scanOptions
+    type: string
+    default: ''
+
+steps:
+  # Pull requests from forks run foreign code: never on a self-hosted agent.
+  # This is the first step, before anything of the pull request is fetched. It
+  # is a second line of defence; the switch "Build pull requests from forks"
+  # must be off (docs/pipelines.md), because the pipeline file of a pull request
+  # validation can come from the pull request itself.
+  - ${{ if eq(parameters.mode, 'pr') }}:
+      - script: |
+          set -eu
+          if [ "$(System.PullRequest.IsFork)" = "True" ]; then
+            echo "Pull requests from forks are not scanned on a self-hosted agent."
+            exit 1
+          fi
+        displayName: Refuse fork pull requests
+
+  # The full history is needed for the merge base of the pull request gate.
+  # No credentials stay in .git/config: the build must not be able to read them.
+  - checkout: self
+    fetchDepth: 0
+    persistCredentials: false
+    clean: true
+
+  - ${{ if eq(parameters.mode, 'pr') }}:
+      - task: DownloadPipelineArtifact@2
+        displayName: Fetch the accepted risks of the last main run
+        inputs:
+          source: specific
+          project: $(System.TeamProject)
+          pipeline: ${{ parameters.mainPipelineId }}
+          runVersion: latestFromBranch
+          runBranch: refs/heads/main
+          allowFailedBuilds: true
+          artifact: AcceptedKeys
+          path: $(Agent.TempDirectory)/accepted-keys
+
+  # Secrets reach the scan only as a private file written by this earlier step.
+  # The scan step itself has no secret in its environment (a build started by
+  # the scan could read it from /proc). The pull request variant knows no
+  # DefectDojo key and no NVD key at all.
+  - ${{ if eq(parameters.mode, 'main') }}:
+      - script: |
+          set -eu
+          umask 077
+          secrets="$(Agent.TempDirectory)/testcenter-secrets"
+          : > "$secrets"
+          if [ -n "${SONAR_TOKEN:-}" ]; then printf 'SONAR_TOKEN=%s\n' "$SONAR_TOKEN" >> "$secrets"; fi
+          if [ -n "${NVD_API_KEY:-}" ]; then printf 'NVD_API_KEY=%s\n' "$NVD_API_KEY" >> "$secrets"; fi
+          printf 'DEFECTDOJO_API_KEY=%s\n' "$DEFECTDOJO_API_KEY" >> "$secrets"
+        displayName: Hand over secrets as a file
+        env:
+          DEFECTDOJO_API_KEY: $(DefectDojoApiKey)
+          ${{ if eq(parameters.useSonar, true) }}:
+            SONAR_TOKEN: $(SonarToken)
+          ${{ if eq(parameters.useNvdKey, true) }}:
+            NVD_API_KEY: $(NvdApiKey)
+  - ${{ if eq(parameters.mode, 'pr') }}:
+      - script: |
+          set -eu
+          umask 077
+          secrets="$(Agent.TempDirectory)/testcenter-secrets"
+          : > "$secrets"
+          if [ -n "${SONAR_TOKEN:-}" ]; then printf 'SONAR_TOKEN=%s\n' "$SONAR_TOKEN" >> "$secrets"; fi
+        displayName: Hand over secrets as a file
+        ${{ if eq(parameters.useSonar, true) }}:
+          env:
+            SONAR_TOKEN: $(SonarToken)
+
+  - ${{ if eq(parameters.mode, 'main') }}:
+      - script: >-
+          python "${{ parameters.testcenterDir }}/scripts/scan.py" --ci
+          --source "$(Build.SourcesDirectory)"
+          --project "${{ parameters.project }}"
+          --secrets-file "$(Agent.TempDirectory)/testcenter-secrets"
+          ${{ parameters.scanOptions }}
+        displayName: Testcenter scan (main)
+        ${{ if ne(parameters.defectdojoUrl, '') }}:
+          env:
+            DEFECTDOJO_URL: ${{ parameters.defectdojoUrl }}
+  - ${{ if eq(parameters.mode, 'pr') }}:
+      - script: >-
+          python "${{ parameters.testcenterDir }}/scripts/scan.py" --ci-pr
+          --source "$(Build.SourcesDirectory)"
+          --project "${{ parameters.project }}"
+          --baseline-ref "${{ parameters.baselineRef }}"
+          --accepted-keys-file "$(Agent.TempDirectory)/accepted-keys/accepted-keys.json"
+          --secrets-file "$(Agent.TempDirectory)/testcenter-secrets"
+          ${{ parameters.scanOptions }}
+        displayName: Testcenter scan (pull request)
+
+  - script: |
+      set -eu
+      reports="${{ parameters.testcenterDir }}/reports/${{ parameters.project }}"
+      out="$(Build.ArtifactStagingDirectory)"
+      mkdir -p "$out/sarif" "$out/keys"
+      if [ -f "$reports/merged.sarif" ]; then cp "$reports/merged.sarif" "$out/sarif/"; fi
+      if [ -f "$reports/accepted-keys.json" ]; then
+        cp "$reports/accepted-keys.json" "$out/keys/"
+        echo "##vso[task.setvariable variable=acceptedKeysExist]true"
+      fi
+    displayName: Collect results
+    condition: always()
+  # The scan "failed" with exit code 2 when the gate is red; the results are
+  # still published.
+  - task: PublishBuildArtifacts@1
+    displayName: Publish SARIF
+    condition: always()
+    inputs:
+      PathtoPublish: $(Build.ArtifactStagingDirectory)/sarif
+      ArtifactName: CodeAnalysisLogs
+  - ${{ if eq(parameters.mode, 'main') }}:
+      - task: PublishPipelineArtifact@1
+        displayName: Publish the accepted risks for pull request runs
+        condition: and(always(), eq(variables.acceptedKeysExist, 'true'))
+        inputs:
+          targetPath: $(Build.ArtifactStagingDirectory)/keys
+          artifact: AcceptedKeys

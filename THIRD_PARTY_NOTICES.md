@@ -27,7 +27,17 @@ respective license apply to those images.
 | Docker Registry (Distribution) | `registry:2` | Apache-2.0 | |
 | Docker CLI | `docker:*-cli` | Apache-2.0 | Binary copied into the pipeline image. |
 | Python | `python:3.12-slim` | PSF-2.0 | |
+| Azure Pipelines agent | `vsts-agent` release archive (CI agent image) | MIT | Downloaded at image build time, verified by SHA-256. |
+| .NET SDK | `dotnet-sdk` release archive (CI agent image) | MIT | Verified by SHA-512. |
+| Eclipse Temurin JDK | OpenJDK archive (CI agent image) | GPL-2.0 with Classpath Exception | Verified by SHA-256. A redistributed agent image includes it. |
+| Node.js | `node` release archive (CI agent image) | MIT | Verified by SHA-256; bundles further components under their own licenses. |
+| sonar-scanner (CLI) | release archive (CI agent image) | LGPL-3.0 | |
+| SonarScanner for .NET (`dotnet-sonarscanner`) | release archive (CI agent image) | LGPL-3.0 | |
 | Base OS packages | Alpine / Debian / Ubuntu / Amazon Linux | various (incl. GPL) | Part of the upstream base images. |
+
+The CI agent image (`agent/Dockerfile`) additionally downloads the release archives of Trivy,
+Gitleaks, OSV-Scanner and Dependency-Check listed above (license as listed) and the
+components named after the Python row; the Python packages come from `agent/requirements.lock`.
 
 ## External services
 
@@ -60,6 +70,19 @@ unmodified). Main direct dependencies:
 | pip-check-reqs | MIT |
 | vulture | MIT |
 
+Development-only dependencies (dependency group `dev`, used for tests and linting;
+never installed in an image or shipped):
+
+| Package | License | Notes |
+|---|---|---|
+| jsonschema (with attrs, referencing, rpds-py, jsonschema-specifications) | MIT | Validates generated SARIF and Dependabot files against the schemas in `tests/schemas/`. Licenses read from the installed package metadata. |
+| pylint | GPL-2.0-or-later | Linter, run as a separate tool; not linked into or distributed with CodeAnalytics. |
+| astroid (dependency of pylint) | LGPL-2.1-or-later | Same as pylint. |
+
+The licenses above were read from the installed package metadata. Besides
+`certifi` and `pathspec` (MPL-2.0) no runtime package in `agent/requirements.lock`
+or `uv.lock` carries a copyleft or unclear license.
+
 ## SonarQube analyzers and AI clients
 
 Since 29 November 2024 the language analyzers bundled with SonarQube Community
@@ -78,3 +101,12 @@ license; it only concerns the use of SonarQube's analysis results.
 
 License texts: <https://www.sonarsource.com/license/> and
 <https://www.sonarsource.com/license/ssal/>.
+
+## Test assets
+
+| Component | Use | License | Notes |
+|---|---|---|---|
+| SARIF 2.1.0 JSON schema (`tests/schemas/sarif-schema-2.1.0.json`) | Validates generated SARIF files in tests | OASIS IPR policy (copyright OASIS Open) | Unmodified copy of the Errata 01 schema from docs.oasis-open.org; not shipped in images or packages. See `tests/schemas/README.md`. |
+| Dependabot configuration schema (`tests/schemas/dependabot-2.0.json`) | Validates the generated `.github/dependabot.yml` in tests | Apache-2.0 (SchemaStore) | Unmodified copy from <https://www.schemastore.org/dependabot-2.0.json>; test fixture only, not shipped in images or packages. See `tests/schemas/README.md`. |
+| Renovate (`renovate-config-validator`) | Validates the generated `renovate.json`; run manually from its official image, pinned by digest | AGPL-3.0 | Test and maintenance tool only; not part of any image or package of this project. |
+| actionlint | Lints the pipeline templates (`tests/e2e/test_templates_lint.py`), run from its official image | MIT | Test tool only; not shipped. |

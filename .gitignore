@@ -126,3 +126,10 @@ deployment/trivy/docker/*
 deployment/certs/*.crt
 docker-compose.override.yml
 .ruff_cache/
+
+# CI agent caches (host directory of the ci-agent profile)
+agent-cache/
+agent-cache-main/
+
+# Default target of scripts/backup.sh: dumps hold API tokens and password hashes
+defectdojo-backups/

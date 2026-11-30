@@ -1,0 +1,171 @@
+# Testcenter scan for a GitHub project. Copy this file to
+# .github/workflows/testcenter-scan.yml of YOUR repository (it is not active in
+# the Testcenter repository) and replace the placeholders in <angle brackets>.
+#
+# COST: every run uses GitHub Actions minutes of the repository that contains the
+# copy (private repositories are billed beyond the free quota). A self-hosted
+# runner (`runs-on`) avoids that, but only for a PRIVATE repository where every
+# pull request author is trusted: never in a public repository, and set "Require
+# approval for all outside collaborators" (Settings > Actions). Pull requests
+# from forks are skipped by the condition below, which is part of this file and
+# can be changed by a pull request; the repository settings are the real barrier.
+#
+# main branch   scan, sync with DefectDojo, SARIF upload, accepted-keys artifact
+# pull request  scan against the merge base, SARIF upload; no DefectDojo key and
+#               no NVD key: the accepted risks come from the artifact of the last
+#               main run. Pull requests from forks are skipped.
+#
+# The Testcenter itself is checked out at a pinned commit and run with the Docker
+# executor (scanner containers started from its compose file).
+name: testcenter-scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# No token rights by default; each job asks for what it needs.
+permissions: {}
+
+env:
+  PROJECT: my-app
+  TESTCENTER_REPOSITORY: <your-org>/<testcenter-repository>
+  TESTCENTER_COMMIT: "<full-40-character-commit-of-the-testcenter>"
+
+jobs:
+  scan-main:
+    # Default branch only (change both places if it is not "main"); scan.py
+    # checks the branch again.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload-sarif
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          path: project
+      - name: Check out the Testcenter
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.TESTCENTER_REPOSITORY }}
+          ref: ${{ env.TESTCENTER_COMMIT }}
+          persist-credentials: false
+          path: testcenter
+      - name: Install the Testcenter
+        working-directory: testcenter
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --require-hashes --no-deps -r agent/requirements.lock
+          docker compose --env-file .env.example up -d trivy osv-scanner gitleaks
+      # A step before the scan writes the secrets to a private file; the scan step
+      # has no secret in its environment.
+      - name: Hand over secrets as a file
+        env:
+          DEFECTDOJO_API_KEY: ${{ secrets.DEFECTDOJO_API_KEY }}
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          umask 077
+          secrets="${RUNNER_TEMP}/testcenter-secrets"
+          : > "$secrets"
+          if [ -n "${DEFECTDOJO_API_KEY:-}" ]; then printf 'DEFECTDOJO_API_KEY=%s\n' "$DEFECTDOJO_API_KEY" >> "$secrets"; fi
+          if [ -n "${NVD_API_KEY:-}" ]; then printf 'NVD_API_KEY=%s\n' "$NVD_API_KEY" >> "$secrets"; fi
+      - name: Scan
+        working-directory: testcenter
+        run: >-
+          .venv/bin/python scripts/scan.py --ci
+          --source "${GITHUB_WORKSPACE}/project"
+          --project "${PROJECT}"
+          --secrets-file "${RUNNER_TEMP}/testcenter-secrets"
+        env:
+          SCAN_EXECUTOR: docker
+          DEFECTDOJO_URL: https://<defectdojo-host>
+      - name: Upload SARIF
+        if: ${{ !cancelled() }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: testcenter/reports/${{ env.PROJECT }}/merged.sarif
+          category: testcenter
+      - name: Keep the accepted risks for pull requests
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: accepted-keys
+          path: testcenter/reports/${{ env.PROJECT }}/accepted-keys.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Stop the scanner containers
+        if: ${{ always() }}
+        working-directory: testcenter
+        run: docker compose --env-file .env.example down
+
+  # Never `pull_request_target`: it would run with write rights and secrets on the
+  # code of the pull request.
+  scan-pull-request:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    # Pull request runs share the SonarQube projects of the Testcenter: one at a
+    # time. GitHub keeps one running and one waiting run per group and cancels
+    # an older waiting run, which then has to be started again (docs/pipelines.md).
+    concurrency:
+      group: testcenter-pr-sonar-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # download the artifact of the last main run
+      security-events: write # upload-sarif
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          path: project
+      - name: Check out the Testcenter
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.TESTCENTER_REPOSITORY }}
+          ref: ${{ env.TESTCENTER_COMMIT }}
+          persist-credentials: false
+          path: testcenter
+      - name: Install the Testcenter
+        working-directory: testcenter
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --require-hashes --no-deps -r agent/requirements.lock
+          docker compose --env-file .env.example up -d trivy osv-scanner gitleaks
+      - name: Fetch the accepted risks of the last main run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow testcenter-scan.yml \
+            --branch main --event push --limit 1 --json databaseId --jq '.[0].databaseId')"
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+            --name accepted-keys --dir "${RUNNER_TEMP}/accepted-keys"
+      - name: Scan
+        working-directory: testcenter
+        run: >-
+          .venv/bin/python scripts/scan.py --ci-pr
+          --source "${GITHUB_WORKSPACE}/project"
+          --project "${PROJECT}"
+          --baseline-ref "origin/${BASE_REF}"
+          --accepted-keys-file "${RUNNER_TEMP}/accepted-keys/accepted-keys.json"
+        env:
+          SCAN_EXECUTOR: docker
+          BASE_REF: ${{ github.base_ref }}
+      - name: Upload SARIF
+        if: ${{ !cancelled() }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: testcenter/reports/${{ env.PROJECT }}/merged.sarif
+          category: testcenter-pull-request
+      - name: Stop the scanner containers
+        if: ${{ always() }}
+        working-directory: testcenter
+        run: docker compose --env-file .env.example down

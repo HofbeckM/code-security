@@ -1,0 +1,88 @@
+# Example pipeline: main run and pull request run of the Testcenter.
+#
+# Setup (see docs/pipelines.md):
+#  1. Replace the placeholders in <angle brackets>.
+#  2. Create the variable group `testcenter-main` with the secret variables
+#     SonarToken, DefectDojoApiKey (and NvdApiKey). Allow only this pipeline to
+#     use it and let it be used from the main branch only. The pull request job
+#     below does not reference the group, so it gets none of these values.
+#  3. Pull requests: with Azure Repos add this pipeline as a build validation of
+#     the main branch and set it to "Optional" (an agent on a laptop is not always
+#     online). With a GitHub repository switch OFF "Build pull requests from
+#     forks": fork code must never run on a self-hosted agent.
+#  4. Two pools, two agents: pull request jobs run foreign code, so they use
+#     their own pool (agentPoolPr) and agent; the main job (which holds the
+#     secrets) uses another pool (agentPoolMain) that no pull request job can
+#     reach. Never put both in one pool.
+#  5. Pull request runs of one project share the SonarQube projects of the
+#     Testcenter, so they must not overlap: create the environment named by
+#     `sonarLockEnvironment` (one per project) and add the check "Exclusive
+#     lock" to it. `lockBehavior: sequential` below queues every run instead of
+#     cancelling the older ones.
+#  6. The main job runs on the default branch only (the condition below, also
+#     for a manual run) and scan.py checks the branch again.
+#  7. Run the main job once before the first pull request: it creates the
+#     accepted-keys artifact the pull request job reads.
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+parameters:
+  # Self-hosted pools with the Testcenter agent; no Microsoft-hosted pool.
+  # They must differ: see step 4 above.
+  - name: agentPoolMain
+    type: string
+    default: self-hosted-scanners-main
+  - name: agentPoolPr
+    type: string
+    default: self-hosted-scanners-pr
+  # Environment with an "Exclusive lock" check, one per project (see step 5).
+  - name: sonarLockEnvironment
+    type: string
+    default: testcenter-pr-my-app
+
+lockBehavior: sequential
+
+resources:
+  repositories:
+    - repository: testcenter
+      type: git
+      name: <your-project>/<testcenter-repository>
+      ref: refs/tags/<version-tag>
+
+jobs:
+  - job: scan_main
+    displayName: Testcenter (main)
+    condition: >-
+      and(ne(variables['Build.Reason'], 'PullRequest'),
+      eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    pool:
+      name: ${{ parameters.agentPoolMain }}
+    variables:
+      - group: testcenter-main
+    steps:
+      - template: templates/azure/testcenter-steps.yml@testcenter
+        parameters:
+          mode: main
+          project: my-app
+          useSonar: true
+          defectdojoUrl: https://<defectdojo-host>
+
+  - deployment: scan_pull_request
+    displayName: Testcenter (pull request)
+    condition: eq(variables['Build.Reason'], 'PullRequest')
+    environment: ${{ parameters.sonarLockEnvironment }}
+    pool:
+      name: ${{ parameters.agentPoolPr }}
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - template: templates/azure/testcenter-steps.yml@testcenter
+              parameters:
+                mode: pr
+                project: my-app
+                mainPipelineId: '<definition-id-of-this-pipeline>'

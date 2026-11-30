@@ -16,30 +16,55 @@ python scripts/scan.py --ci-pr --source . --project my-app --quality-gate strict
 ## Options
 
 - `--source <path>` (required): the checkout to scan; nothing is cloned. The scanners see it
-  as `repos/<project>` (a link that is replaced on every run; a real directory of that
-  name is never touched and ends the run with exit code 1).
-- `--project <name>`: project name; may also come from the project file (below). Only
-  letters, digits, `.`, `_`, `-` are accepted because the name becomes a directory name.
-  A project that exists in `config/repositories.yaml` uses its tracker settings.
-- `--scanner`, `--skip-sonarqube`, `--import-only` work as in normal runs. With
-  `--import-only` the existing reports are evaluated without scanning. Reports of earlier
-  runs in `reports/<project>/` are evaluated too, so start from a clean workspace.
-- Gate: `--quality-gate <name>` selects a gate of the central configuration,
-  `--max-critical|high|medium|low <n>` override single limits (the gate is then named
-  `<name>+cli`). Both modes always enforce the gate. These options are rejected without
-  `--ci` or `--ci-pr`.
+  as `repos/<project>`: a link for the `native` executor, a copy for the `docker` executor
+  (containers cannot follow a link) and for every `--ci-pr` run (see "Isolation"). A
+  directory of that name that was not created by an earlier run is never touched and ends
+  the run with exit code 1.
+- `--project <name>` (required): the project. Only letters, digits, `.`, `_`, `-` are
+  accepted because the name becomes a directory name. A project that exists in
+  `config/repositories.yaml` uses its gate and tracker settings. The project is never taken
+  from the scanned repository (see "Project file").
+- `--scanner` and `--skip-sonarqube` work as in normal runs. `--import-only` is refused: a
+  run only evaluates its own reports.
+- Gate: `--quality-gate <name>` selects a gate of the central configuration (an unknown name
+  ends the run with exit code 1), `--max-critical|high|medium|low <n>` override single
+  limits (the gate is then named `<name>+cli`). Both modes always enforce the gate. These
+  options are rejected without `--ci` or `--ci-pr`.
+
+## Isolation
+
+A pipeline run must not see the results, files or credentials of another run.
+
+- Runs of one project are serialized with a lock (`CI_LOCK_TIMEOUT`, default 3600 s; a run
+  that cannot get the lock in time ends with exit code 1).
+- `reports/<project>/` is emptied before the scans. After the scans the reports of every
+  scanner that did not run successfully are removed again, so only a scanner that really
+  ran counts as complete and a failed scanner never closes a ticket.
+- `--ci-pr`: the tracker write credentials (`DEFECTDOJO_API_KEY`, `FARADAY_PASSWORD`,
+  `FARADAY_API_KEY`, `GITHUB_ISSUES_TOKEN`, `GITHUB_TOKEN`) are removed from the process
+  environment before anything runs, so scanner and build programs do not inherit them.
+- `--ci-pr`: the scanned copy leaves out scanner configuration and allow-list files of the
+  repository (`.gitleaksignore`, `.gitleaks.toml`, `.trivyignore`, `trivy.yaml`,
+  `osv-scanner.toml`, Dependency-Check suppressions, `sonar-project.properties`); each one is
+  reported as a warning and only the central configuration applies. Not covered: inline
+  markers in source files (e.g. `gitleaks:allow`). `--ci` keeps the files.
+- `--ci-pr`: SonarQube analyses are uploaded to `<key>-pr-head`, never to the project key of
+  the main branch (`<key>-pr-base` is added with the base comparison).
+- The `native` executor runs the programs in an empty working directory, so a `trivy.yaml`
+  or `.trivyignore` in the current directory is not read.
 
 ## Project file
 
 An optional `.codeanalytics.yml` in the root of the scanned repository:
 
 ```yaml
-project: my-app        # used if --project is not given
+project: my-app        # documentation only, ignored (warning if it differs from --project)
 build_profile: python  # placeholder, recorded in the result, not interpreted yet
 ```
 
-Quality gate settings are **never** read from the scanned repository, because whoever changes
-the code under test must not be able to relax the gate. A gate key in the file
+Neither the project (it selects the gate, the tracker product and the SonarQube key) nor
+quality gate settings are read from the scanned repository, because whoever changes the code
+under test must not be able to relax the gate or point the run at another project. A gate key in the file
 (`quality_gate`, `*_max`, `max_*`, anything containing `gate`) is ignored and reported as a
 warning; unknown keys are ignored with a warning too.
 
@@ -64,11 +89,14 @@ modes.
 | Exit code | Meaning |
 |---|---|
 | 0 | all scans and the evaluation succeeded, gate passed |
-| 1 | a scanner, the checkout link, the report parsing, the SARIF export or (`--ci`) the tracker sync failed |
+| 1 | a scanner failed, the checkout could not be staged, the lock timed out, the report parsing, the SARIF export or (`--ci`) the tracker sync failed |
 | 2 | gate failed |
+
+A scanner that had nothing to scan (ZAP without deployments, OSV without a package manifest,
+`unused_deps` with the `native` executor) is shown as `SKIP`: it is not a failure, but it is not
+a complete result either, so nothing is closed for it.
 
 ## Limits
 
-- The scanners still run through the Docker executor; the checkout must be readable by the
-  Docker daemon under its resolved path. The agent image without Docker socket is a
-  separate feature.
+- `SCAN_EXECUTOR=docker` needs the scanner containers (`docker compose up`); `native` runs the
+  scanners from `PATH` (see `.env.example`).

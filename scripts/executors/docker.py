@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from scripts.executors.base import (
+    OSV_NO_PACKAGES_EXIT,
     TRIVY_IMAGE_SUBDIR,
     Executor,
     RunResult,
@@ -141,7 +142,8 @@ class DockerExecutor(Executor):
         # OSV writes to stdout instead of --output
         # Binary is located at /osv-scanner (not in PATH)
         # stderr is redirected inside the container, only stdout (JSON) is captured
-        return run_cmd(
+        status: list[int] = []
+        result = run_cmd(
             [
                 "docker",
                 "exec",
@@ -152,7 +154,12 @@ class DockerExecutor(Executor):
             ],
             f"osv-{repo_name}",
             timeout=300,
+            status_out=status,
         )
+        self.osv_found_no_packages = status == [OSV_NO_PACKAGES_EXIT] and not (
+            result[1].strip()
+        )
+        return result
 
     def dependency_check(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,

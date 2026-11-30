@@ -226,6 +226,9 @@ def test_options_are_off_by_default():
 
 
 def test_ci_main_scans_the_checkout_syncs_and_writes_sarif(env, monkeypatch):
+    # Scanners on the host see the checkout through a link (containers get a
+    # copy, see test_docker_executor_gets_a_copy_of_the_checkout)
+    monkeypatch.setenv("SCAN_EXECUTOR", "native")
     use_tracker(monkeypatch, env.calls)
     source = checkout(env.tmp)
 
@@ -493,10 +496,11 @@ def test_gate_in_the_project_file_does_not_change_the_gate(env, monkeypatch):
         source, "project: shop\nquality_gate: lenient\ncritical_max: 99\n"
     )
 
-    code = scan._scan_ci_project(env.config, ci_args(source))
+    code = scan._scan_ci_project(env.config, ci_args(source, "-p", "demo"))
 
     assert code == 2  # the central default gate (critical 0) applies
-    assert (scan.REPORTS_DIR / "shop" / scan.SARIF_FILE).is_file()
+    assert (scan.REPORTS_DIR / "demo" / scan.SARIF_FILE).is_file()
+    assert not (scan.REPORTS_DIR / "shop").exists()  # the file names no project
 
 
 def test_command_line_limits_override_the_gate(env, monkeypatch):
@@ -548,3 +552,362 @@ def test_a_selection_is_still_required(monkeypatch, capsys):
         scan.main()
     assert exit_info.value.code == 2
     assert "is required" in capsys.readouterr().err
+
+
+# ==========================================================================
+# isolation of pipeline runs
+# ==========================================================================
+
+TWO_PROJECTS = CONFIG + """\
+  legacy:
+    name: legacy
+    url: https://example.invalid/acme/legacy
+    quality_gate: lenient
+"""
+
+
+def sync_calls(calls) -> list:
+    return [c for c in calls if c[0] == "sync"]
+
+
+def test_reports_of_a_pull_request_run_never_reach_a_main_run(env, monkeypatch):
+    """B1: gitleaks failed in the main run - the PR run's report must not count."""
+    use_tracker(monkeypatch, env.calls)  # a PR run must not call it
+    scan.scan_ci(env.repo, env.config, scan.CI_PR, checkout(env.tmp), RELAXED)
+    assert not sync_calls(env.calls)
+    monkeypatch.setitem(scan.SCANNER_MAP, "gitleaks", env.fake_scanner("g", ok=False))
+
+    results = scan.scan_ci(
+        env.repo, env.config, scan.CI_MAIN, checkout(env.tmp), RELAXED
+    )
+
+    assert sync_calls(env.calls) == [("sync", 4, ["trivy"])]
+    assert scan._ci_exit_code(results) == 1
+
+
+def test_scanners_that_did_not_run_leave_no_report_behind(env, monkeypatch):
+    """B1: a scanner subset must not pick up reports of earlier runs."""
+    use_tracker(monkeypatch, env.calls)
+    scan.scan_ci(env.repo, env.config, scan.CI_MAIN, checkout(env.tmp), RELAXED)
+    env.calls.clear()
+
+    scan.scan_ci(
+        env.repo,
+        env.config,
+        scan.CI_MAIN,
+        checkout(env.tmp),
+        RELAXED,
+        scanners=["trivy"],
+    )
+
+    assert sync_calls(env.calls) == [("sync", 4, ["trivy"])]
+
+
+def test_partial_report_of_a_failed_scanner_does_not_count(env, monkeypatch):
+    """B1/S2: whatever a failed scanner left behind is not a complete result."""
+    use_tracker(monkeypatch, env.calls)
+    ok_scan = env.fake_scanner("gitleaks")
+
+    def writes_then_fails(repo, report_dir):
+        ok_scan(repo, report_dir)  # no return value = the scanner failed
+
+    monkeypatch.setitem(scan.SCANNER_MAP, "gitleaks", writes_then_fails)
+
+    scan.scan_ci(env.repo, env.config, scan.CI_MAIN, checkout(env.tmp), RELAXED)
+
+    assert sync_calls(env.calls) == [("sync", 4, ["trivy"])]
+
+
+def test_import_only_is_refused_in_ci_modes(env):
+    args = ci_args(checkout(env.tmp), "-p", "demo", "--import-only")
+    assert scan._scan_ci_project(env.config, args) == 1
+    assert not scan.REPORTS_DIR.exists()
+
+
+def test_a_second_run_of_the_same_project_waits_and_then_fails(env, monkeypatch):
+    """B1: runs share repos/<name> and reports/<name> - they are serialized."""
+    forbid_tracker_writes(monkeypatch)
+    monkeypatch.setattr(scan.ci_workspace, "LOCK_TIMEOUT", 0.3)
+    scan.ensure_shared_dir(scan.REPORTS_DIR)
+
+    with scan.ci_workspace.project_lock(scan.REPORTS_DIR, "demo"):
+        results = scan.scan_ci(
+            env.repo, env.config, scan.CI_PR, checkout(env.tmp), RELAXED
+        )
+
+    assert results["scans"] == {"lock": False}
+    assert scan._ci_exit_code(results) == 1
+    assert not env.calls  # nothing was scanned
+
+
+def test_project_file_cannot_select_another_project(tmp_path, monkeypatch):
+    """B2: 'project:' in the scanned repo must not pick the lenient gate."""
+    forbid_tracker_writes(monkeypatch)
+    config_path = tmp_path / "repositories.yaml"
+    config_path.write_text(TWO_PROJECTS, encoding="utf-8")
+    config = ConfigManager(config_path)
+    monkeypatch.setattr(scan, "REPORTS_DIR", tmp_path / "reports")
+    monkeypatch.setattr(scan, "REPOS_DIR", tmp_path / "repos")
+    monkeypatch.setattr(
+        scan,
+        "SCANNER_MAP",
+        {"trivy": scan_writes_trivy(), "gitleaks": scan_writes_trivy()},
+    )
+    source = checkout(tmp_path)
+    write_project_file(source, "project: legacy\n")
+
+    code = scan._scan_ci_project(config, ci_args(source, "-p", "demo"))
+
+    assert code == 2  # gate of 'demo', not the lenient gate of 'legacy'
+    assert not (scan.REPORTS_DIR / "legacy").exists()
+    assert scan._scan_ci_project(config, ci_args(source)) == 1  # no --project
+
+
+def scan_writes_trivy():
+    def run(_repo, report_dir):
+        target = report_dir / "trivy"
+        target.mkdir(parents=True, exist_ok=True)
+        report = target / "trivy-20260101-000000.json"
+        report.write_text(json.dumps(TRIVY_REPORT), encoding="utf-8")
+        return report
+
+    return run
+
+
+def test_write_credentials_are_gone_before_the_scanners_start(env, monkeypatch):
+    """S1: PR scanners (and their child processes) never inherit the write key."""
+    forbid_tracker_writes(monkeypatch)
+    for name in ("DEFECTDOJO_API_KEY", "FARADAY_PASSWORD", "GITHUB_TOKEN"):
+        monkeypatch.setenv(name, "secret-for-test")
+    seen: list = []
+
+    def spy(repo, report_dir):
+        seen.append(
+            {n: scan.os.environ.get(n) for n in scan.ci_workspace.WRITE_CREDENTIALS}
+        )
+        return env.fake_scanner("trivy")(repo, report_dir)
+
+    monkeypatch.setitem(scan.SCANNER_MAP, "trivy", spy)
+
+    scan.scan_ci(env.repo, env.config, scan.CI_PR, checkout(env.tmp), RELAXED)
+
+    assert seen and not any(seen[0].values())
+
+
+def test_main_run_keeps_the_write_key(env, monkeypatch):
+    use_tracker(monkeypatch, env.calls)
+    monkeypatch.setenv("DEFECTDOJO_API_KEY", "secret-for-test")
+    seen: list = []
+
+    def spy(repo, report_dir):
+        seen.append(scan.os.environ.get("DEFECTDOJO_API_KEY"))
+        return env.fake_scanner("trivy")(repo, report_dir)
+
+    monkeypatch.setitem(scan.SCANNER_MAP, "trivy", spy)
+
+    scan.scan_ci(env.repo, env.config, scan.CI_MAIN, checkout(env.tmp), RELAXED)
+
+    assert seen == ["secret-for-test"]
+
+
+# --- S2: nothing to scan is not a failure ---------------------------------
+
+OSV_NO_PACKAGES = """#!/bin/sh
+exit 128
+"""
+
+
+def stub_program(directory: Path, name: str, body: str) -> None:
+    path = directory / name
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def test_scanners_without_a_target_are_skipped_not_failed(env, monkeypatch, tmp_path):
+    from scripts import scanners  # pylint: disable=import-outside-toplevel
+
+    forbid_tracker_writes(monkeypatch)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stub_program(bin_dir, "osv-scanner", OSV_NO_PACKAGES)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("SCAN_EXECUTOR", "native")
+    monkeypatch.setattr(scanners, "REPOS_DIR", scan.REPOS_DIR)
+    monkeypatch.setattr(
+        scan,
+        "SCANNER_MAP",
+        {
+            "trivy": env.fake_scanner("trivy"),
+            "zap": scanners.run_zap,  # no deployments configured
+            "osv": scanners.run_osv,  # exit 128, empty stdout
+            "unused_deps": scanners.run_unused_deps,  # skipped when native
+        },
+    )
+
+    results = _scan_with(env, scan.CI_PR, ["trivy", "zap", "osv", "unused_deps"])
+
+    assert results["scans"] == {
+        "trivy": True,
+        "zap": None,
+        "osv": None,
+        "unused_deps": None,
+    }
+    assert scan._ci_exit_code(results) == 0
+
+
+def _scan_with(env, mode, names):
+    env.config.global_config.scanners = list(names)
+    return scan.scan_ci(
+        env.repo, env.config, mode, checkout(env.tmp), RELAXED, scanners=names
+    )
+
+
+def test_a_real_failure_still_exits_1_next_to_skipped_scanners(env, monkeypatch):
+    forbid_tracker_writes(monkeypatch)
+    monkeypatch.setitem(scan.SCANNER_MAP, "zap", env.fake_scanner("z", ok=False))
+
+    results = _scan_with(env, scan.CI_PR, ["trivy", "zap"])
+
+    assert results["scans"]["zap"] is False
+    assert scan._ci_exit_code(results) == 1
+
+
+# --- S3: SonarQube key of pull requests -----------------------------------
+
+
+def test_pull_request_uploads_to_its_own_sonarqube_project(env, monkeypatch):
+    forbid_tracker_writes(monkeypatch)
+    keys: list = []
+    monkeypatch.setattr(
+        scan, "run_sonarqube_scan", lambda repo, suffix="": keys.append(suffix) or True
+    )
+    monkeypatch.setattr(
+        scan, "export_sonarqube_issues", lambda repo, rd, suffix="": keys.append(suffix)
+    )
+    scan.scan_ci(env.repo, env.config, scan.CI_PR, checkout(env.tmp), RELAXED)
+    env.config.global_config.scanners = ["trivy", "sonarqube"]
+    keys.clear()
+    scan.scan_ci(env.repo, env.config, scan.CI_PR, checkout(env.tmp), RELAXED)
+    assert keys == ["-pr-head", "-pr-head"]
+
+    keys.clear()
+    use_tracker(monkeypatch, env.calls)
+    scan.scan_ci(env.repo, env.config, scan.CI_MAIN, checkout(env.tmp), RELAXED)
+    assert keys == ["", ""]
+
+
+def test_sonarqube_project_key_has_a_suffix_for_pull_requests():
+    from scripts import scanners  # pylint: disable=import-outside-toplevel
+
+    repo = RepositoryConfig(key="x", name="My-App")
+    assert scanners.sonar_project_key(repo) == "my-app"
+    assert scanners.sonar_project_key(repo, "-pr-head") == "my-app-pr-head"
+
+
+# --- S4: configuration files of the scanned repository --------------------
+
+
+def checkout_with_configs(tmp_path) -> Path:
+    source = checkout(tmp_path)
+    (source / "app.py").write_text("print('x')\n", encoding="utf-8")
+    (source / ".gitleaksignore").write_text("fingerprint\n", encoding="utf-8")
+    (source / ".trivyignore").write_text("CVE-2030-0001\n", encoding="utf-8")
+    sub = source / "svc"
+    sub.mkdir(exist_ok=True)
+    (sub / "osv-scanner.toml").write_text("[[IgnoredVulns]]\n", encoding="utf-8")
+    (sub / "main.py").write_text("print('y')\n", encoding="utf-8")
+    return source
+
+
+def test_pull_request_scans_a_copy_without_scanner_configuration(
+    env, monkeypatch, caplog
+):
+    forbid_tracker_writes(monkeypatch)
+    source = checkout_with_configs(env.tmp)
+
+    with caplog.at_level(logging.WARNING):
+        scan.scan_ci(env.repo, env.config, scan.CI_PR, source, RELAXED)
+
+    staged = scan.REPOS_DIR / "demo"
+    assert not staged.is_symlink()
+    assert (staged / "app.py").is_file() and (staged / "svc" / "main.py").is_file()
+    for ignored in (".gitleaksignore", ".trivyignore", "svc/osv-scanner.toml"):
+        assert not (staged / ignored).exists()
+        assert ignored in caplog.text
+    assert (source / ".gitleaksignore").exists()  # the checkout is untouched
+
+
+def test_main_run_keeps_the_scanner_configuration(env, monkeypatch):
+    use_tracker(monkeypatch, env.calls)
+    monkeypatch.setenv("SCAN_EXECUTOR", "native")
+    source = checkout_with_configs(env.tmp)
+
+    scan.scan_ci(env.repo, env.config, scan.CI_MAIN, source, RELAXED)
+
+    assert (scan.REPOS_DIR / "demo" / ".gitleaksignore").exists()
+
+
+# --- S7: --source with the Docker executor --------------------------------
+
+
+def test_docker_executor_gets_a_copy_of_the_checkout(env, monkeypatch):
+    use_tracker(monkeypatch, env.calls)
+    monkeypatch.delenv("SCAN_EXECUTOR", raising=False)
+    source = checkout_with_configs(env.tmp)
+
+    scan.scan_ci(env.repo, env.config, scan.CI_MAIN, source, RELAXED)
+
+    staged = scan.REPOS_DIR / "demo"
+    assert (
+        staged.is_dir() and not staged.is_symlink()
+    )  # a link is invisible in containers
+    assert (staged / "app.py").is_file()
+    assert (staged / ".gitleaksignore").exists()  # main keeps the configuration
+
+
+def test_a_copy_of_an_earlier_run_is_replaced_but_other_directories_are_not(
+    env, monkeypatch
+):
+    forbid_tracker_writes(monkeypatch)
+    source = checkout_with_configs(env.tmp)
+    scan.scan_ci(env.repo, env.config, scan.CI_PR, source, RELAXED)
+    (source / "second.py").write_text("print('z')\n", encoding="utf-8")
+
+    scan.scan_ci(env.repo, env.config, scan.CI_PR, source, RELAXED)
+
+    assert (scan.REPOS_DIR / "demo" / "second.py").is_file()
+
+
+# --- S8: unknown gate -----------------------------------------------------
+
+
+def test_unknown_quality_gate_name_exits_1(env, monkeypatch):
+    forbid_tracker_writes(monkeypatch)
+    args = ci_args(checkout(env.tmp), "-p", "demo", "--quality-gate", "lenent")
+
+    assert scan._scan_ci_project(env.config, args) == 1
+    assert not env.calls
+
+
+# --- S9: missing program closes nothing -----------------------------------
+
+
+def test_missing_native_program_is_not_complete_at_sync_level(
+    env, monkeypatch, tmp_path
+):
+    from scripts import scanners  # pylint: disable=import-outside-toplevel
+
+    use_tracker(monkeypatch, env.calls)
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    monkeypatch.setenv("SCAN_EXECUTOR", "native")
+    monkeypatch.setitem(scan.SCANNER_MAP, "gitleaks", scanners.run_gitleaks)
+
+    results = scan.scan_ci(
+        env.repo, env.config, scan.CI_MAIN, checkout(env.tmp), RELAXED
+    )
+
+    assert sync_calls(env.calls) == [("sync", 4, ["trivy"])]
+    assert results["scans"]["gitleaks"] is False
+    assert scan._ci_exit_code(results) == 1

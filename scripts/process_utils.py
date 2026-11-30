@@ -65,6 +65,8 @@ def run_cmd(
     capture: bool = True,
     log_output_on_error: bool = True,
     discard_stderr: bool = False,
+    status_out: list[int] | None = None,
+    cwd: Path | str | None = None,
 ) -> tuple[bool, str]:
     """
     Runs a shell command and logs the result.
@@ -76,6 +78,9 @@ def run_cmd(
     discard_stderr=True drops stderr instead of merging it into the output
     (stdout is still captured) - for programs that print the report to stdout
     and warnings to stderr.
+
+    status_out: if given, the exit code is appended (for callers that must tell
+    apart specific exit codes). cwd: working directory of the program.
     """
     logger.info("[%s] %s", label, redact(" ".join(cmd)))
     stream_options: dict = (
@@ -94,7 +99,10 @@ def run_cmd(
             errors="replace",
             timeout=timeout,
             check=False,
+            cwd=cwd,
         )
+        if status_out is not None:
+            status_out.append(result.returncode)
         output = (result.stdout or "") + (result.stderr or "")
         ok = result.returncode == 0
         if ok:

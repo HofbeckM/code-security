@@ -37,6 +37,22 @@ def timestamp() -> str:
     return local_now().strftime("%Y%m%d-%H%M%S")
 
 
+# Scanners that had nothing to scan in the current run (not a failure, but not
+# a complete result either). Filled by the runners, read by the pipeline modes.
+SKIPPED_SCANNERS: set[str] = set()
+
+
+def _skip(scanner: str, reason: str) -> None:
+    """Records that a scanner had nothing to do and says why."""
+    SKIPPED_SCANNERS.add(scanner)
+    logger.info("[%s] skipped: %s", scanner, reason)
+
+
+def sonar_project_key(repo: RepositoryConfig, key_suffix: str = "") -> str:
+    """SonarQube project key (lowercase); pull requests use their own suffix."""
+    return repo.name.lower() + key_suffix
+
+
 # ==========================================================================
 # Scanner functions
 # ==========================================================================
@@ -66,6 +82,13 @@ def run_trivy(repo: RepositoryConfig, report_dir: Path) -> Path | None:
             executor.name,
         )
         return None
+
+    if not image_scan and not executor.supports_image_scans:
+        logger.warning(
+            "Trivy report without image results (%s executor): tickets of image "
+            "findings from earlier runs of this product count as fixed",
+            executor.name,
+        )
 
     report_name = f"trivy-{timestamp()}.json"
     previous_report = _latest_trivy_report(report_dir)
@@ -254,6 +277,9 @@ def run_osv(repo: RepositoryConfig, report_dir: Path) -> Path | None:
 
     # OSV writes the report to stdout; the executor returns only stdout
     _ok, output = executor.osv(repo.name, REPOS_DIR / repo.name)
+    if executor.osv_found_no_packages:
+        _skip("osv", "no package manifest found in the source")
+        return None
 
     if output.strip():
         # Extract only the JSON part (OSV may print warnings)
@@ -343,7 +369,7 @@ def run_zap(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     """
     targets = [d for d in repo.deployments if d.enabled and d.url]
     if not targets:
-        logger.info("ZAP: no enabled deployments configured for %s", repo.name)
+        _skip("zap", f"no enabled deployments configured for {repo.name}")
         return None
     executor = get_executor()
     if not executor.available("zap"):
@@ -387,7 +413,10 @@ def run_unused_deps(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     checked-out repo copy as well as the installed Python/Node environment.
     The native executor skips it (nothing is reported, so nothing is closed).
     """
-    if not get_executor().available("unused_deps"):
+    executor = get_executor()
+    if not executor.available("unused_deps"):
+        if "unused_deps" in executor.skipped_scanners:
+            _skip("unused_deps", f"not run by the '{executor.name}' executor")
         return None
 
     # Imported here to avoid a circular dependency
@@ -442,11 +471,11 @@ def run_unused_deps(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     return local_report
 
 
-def run_sonarqube_scan(repo: RepositoryConfig) -> bool:
+def run_sonarqube_scan(repo: RepositoryConfig, key_suffix: str = "") -> bool:
     """
-    Runs the SonarQube analysis.
+    Runs the SonarQube analysis (sonar-scanner-cli via the selected executor).
 
-    Uses sonar-scanner-cli as a Docker container in devsecops-net.
+    key_suffix: pull request runs upload under their own project key.
     """
     sonar_token = os.getenv("SONAR_TOKEN", "")
     sonar_url = os.getenv("SONAR_HOST_URL", DEFAULT_SONAR_HOST_URL)
@@ -456,7 +485,7 @@ def run_sonarqube_scan(repo: RepositoryConfig) -> bool:
         return False
 
     repo_path = REPOS_DIR / repo.name
-    project_key = repo.name.lower()  # SonarQube key is lowercase
+    project_key = sonar_project_key(repo, key_suffix)
 
     executor = get_executor()
     if not executor.available("sonarqube"):
@@ -468,9 +497,11 @@ def run_sonarqube_scan(repo: RepositoryConfig) -> bool:
     return ok
 
 
-def export_sonarqube_issues(repo: RepositoryConfig, report_dir: Path) -> Path | None:
+def export_sonarqube_issues(
+    repo: RepositoryConfig, report_dir: Path, key_suffix: str = ""
+) -> Path | None:
     """Exports SonarQube issues as JSON for the Faraday import."""
-    project_key = repo.name.lower()  # SonarQube key is lowercase
+    project_key = sonar_project_key(repo, key_suffix)
     try:
         # Imported here to avoid a circular dependency
         # pylint: disable-next=import-outside-toplevel

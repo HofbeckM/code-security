@@ -40,7 +40,7 @@ load_dotenv()
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from scripts import git_providers, quality_gate
+from scripts import ci_workspace, git_providers, quality_gate
 from scripts.config_manager import (
     SCANNERS,
     ConfigManager,
@@ -50,12 +50,14 @@ from scripts.config_manager import (
     load_project_file,
     valid_project_name,
 )
+from scripts.executors import get_executor
 from scripts.process_utils import ensure_shared_dir, run_cmd
 from scripts.sarif import export_sarif
 from scripts.scanners import (
     REPORTS_DIR,
     REPOS_DIR,
     SCANNER_MAP,
+    SKIPPED_SCANNERS,
     export_sonarqube_issues,
     run_sonarqube_scan,
 )
@@ -210,7 +212,7 @@ def _notify(repo: RepositoryConfig, config: ConfigManager, results: dict) -> Non
     notif = config.notifications
     gate = results.get("quality_gate") or {}
     messages = []
-    failed = [k for k, ok in results["scans"].items() if not ok]
+    failed = [k for k, ok in results["scans"].items() if ok is False]
     if notif.on_failure and (failed or results.get("import") is False):
         messages.append(
             f"Scan of {repo.name} had failures: "
@@ -293,19 +295,20 @@ def _run_sonarqube_step(
     repo: RepositoryConfig,
     report_dir: Path,
     skip_sonarqube: bool,
+    key_suffix: str = "",
 ) -> dict[str, bool]:
     """Runs the SonarQube scan and/or export."""
     if skip_sonarqube:
         # Export only, without a new scan
         logger.info("=== SonarQube Export (existing): %s ===", repo.name)
-        export_sonarqube_issues(repo, report_dir)
+        export_sonarqube_issues(repo, report_dir, key_suffix)
         return {}
 
     logger.info("=== SonarQube Scan: %s ===", repo.name)
-    sq_ok = run_sonarqube_scan(repo)
+    sq_ok = run_sonarqube_scan(repo, key_suffix)
     if sq_ok:
         logger.info("=== SonarQube Export: %s ===", repo.name)
-        export_sonarqube_issues(repo, report_dir)
+        export_sonarqube_issues(repo, report_dir, key_suffix)
     return {"sonarqube_scan": sq_ok}
 
 
@@ -332,11 +335,14 @@ def _run_scan_steps(
     report_dir: Path,
     active_scanners: list[str],
     skip_sonarqube: bool,
+    sonar_key_suffix: str = "",
 ) -> dict[str, bool]:
     """Container scans, SonarQube and cleanup of redundant reports."""
     scans = _run_container_scans(repo, report_dir, active_scanners)
     if "sonarqube" in active_scanners:
-        scans.update(_run_sonarqube_step(repo, report_dir, skip_sonarqube))
+        scans.update(
+            _run_sonarqube_step(repo, report_dir, skip_sonarqube, sonar_key_suffix)
+        )
     logger.info("=== Cleanup of redundant reports: %s ===", repo.name)
     cleanup_redundant_reports(report_dir)
     return scans
@@ -415,23 +421,9 @@ def scan_project(
 CI_MAIN = "ci"
 CI_PR = "ci-pr"
 SARIF_FILE = "merged.sarif"
-
-
-def _link_source(repo: RepositoryConfig, source: Path) -> bool:
-    """
-    Makes the checkout visible to the scanners as repos/<name> (no clone).
-
-    An existing link is replaced; a real directory is never touched.
-    """
-    ensure_shared_dir(REPOS_DIR)
-    link = REPOS_DIR / repo.name
-    if link.is_symlink():
-        link.unlink()
-    elif link.exists():
-        logger.error("%s exists and is not a link - refusing to replace it", link)
-        return False
-    link.symlink_to(source.resolve(), target_is_directory=True)
-    return True
+# Pull requests upload to their own SonarQube project; the key of the base
+# branch (<key>-pr-base) is added together with the base comparison.
+SONAR_PR_KEY_SUFFIX = "-pr-head"
 
 
 def _ci_accepted_keys(
@@ -454,6 +446,63 @@ def _ci_accepted_keys(
     return set(sync["accepted_keys"]), sync
 
 
+def _stage_source(repo: RepositoryConfig, source: Path, mode: str) -> bool:
+    """
+    Makes the checkout visible as repos/<name> (see ci_workspace.stage_source).
+
+    Containers cannot follow a link to the checkout, so they get a copy; a pull
+    request copy also leaves out the scanner configuration of the repository.
+    """
+    try:
+        return ci_workspace.stage_source(
+            REPOS_DIR,
+            repo.name,
+            source,
+            copy=not get_executor().shares_host_paths,
+            sanitize=mode == CI_PR,
+        )
+    except OSError:
+        logger.exception("The checkout could not be made available to the scanners")
+        return False
+
+
+def _run_ci_scans(
+    repo: RepositoryConfig,
+    config: ConfigManager,
+    mode: str,
+    source: Path,
+    report_dir: Path,
+    scanners: list[str] | None,
+    skip_sonarqube: bool,
+) -> dict[str, bool | None]:
+    """
+    Scans in a clean report directory.
+
+    Returns the outcome per step: True = ran, False = failed, None = nothing to
+    scan. Only the reports of steps that ran count afterwards.
+    """
+    if not ci_workspace.reset_reports(report_dir):
+        return {"workspace": False}
+    if not _stage_source(repo, source, mode):
+        return {"source": False}
+    SKIPPED_SCANNERS.clear()
+    scans: dict[str, bool | None] = dict(
+        _run_scan_steps(
+            repo,
+            report_dir,
+            _active_scanners(repo, config, scanners),
+            skip_sonarqube,
+            SONAR_PR_KEY_SUFFIX if mode == CI_PR else "",
+        )
+    )
+    for name in SKIPPED_SCANNERS:
+        if scans.get(name) is False:
+            scans[name] = None
+    if not ci_workspace.discard_unsuccessful(report_dir, scans):
+        scans["workspace"] = False
+    return scans
+
+
 def scan_ci(
     repo: RepositoryConfig,
     config: ConfigManager,
@@ -462,15 +511,20 @@ def scan_ci(
     gate: QualityGateConfig,
     scanners: list[str] | None = None,
     skip_sonarqube: bool = False,
-    import_only: bool = False,
 ) -> dict:
     """
     Scan workflow for a pipeline: a checkout instead of a clone.
 
     The quality gate is computed from the reports and the accepted risks, not
     from the result of the tracker sync. Mode "ci" (main branch) also syncs
-    the trackers; mode "ci-pr" (pull request) never writes to a tracker.
-    Both write merged.sarif next to the reports.
+    the trackers; mode "ci-pr" (pull request) never writes to a tracker: its
+    environment loses the write credentials before anything runs, SonarQube
+    gets its own project key and the scanner configuration of the repository
+    is ignored. Both write merged.sarif next to the reports.
+
+    A run only evaluates its own reports (the report directory is emptied
+    first, runs of one project are serialized), and only scanners that ran
+    successfully count as complete - so a failed scanner never closes tickets.
     """
     results: dict = {
         "project": repo.name,
@@ -482,22 +536,34 @@ def scan_ci(
         "tracker_keys": [],
         "quality_gate": None,
     }
+    if mode == CI_PR:
+        ci_workspace.scrub_write_credentials()
     report_dir = REPORTS_DIR / repo.name
     ensure_shared_dir(REPORTS_DIR)
 
-    if not import_only:
-        if not _link_source(repo, source):
-            results["scans"]["source"] = False
-            return results
-        results["scans"].update(
-            _run_scan_steps(
-                repo,
-                report_dir,
-                _active_scanners(repo, config, scanners),
-                skip_sonarqube,
+    try:
+        with ci_workspace.project_lock(REPORTS_DIR, repo.name):
+            results["scans"] = _run_ci_scans(
+                repo, config, mode, source, report_dir, scanners, skip_sonarqube
             )
-        )
+            if "workspace" in results["scans"] or "source" in results["scans"]:
+                return results  # no clean, complete set of reports to evaluate
+            return _evaluate_ci(repo, config, mode, gate, report_dir, results)
+    except ci_workspace.CiLockError as exc:
+        logger.error("%s", exc)
+        results["scans"] = {"lock": False}
+        return results
 
+
+def _evaluate_ci(
+    repo: RepositoryConfig,
+    config: ConfigManager,
+    mode: str,
+    gate: QualityGateConfig,
+    report_dir: Path,
+    results: dict,
+) -> dict:
+    """Gate, SARIF and (main runs only) tracker sync of the fresh reports."""
     try:
         accepted, sync = _ci_accepted_keys(
             repo, config, report_dir, mode, results["import_stats"]
@@ -525,7 +591,9 @@ def scan_ci(
 
 def _ci_exit_code(results: dict) -> int:
     """1 = scan, parse or sync failed, 2 = quality gate failed, else 0."""
-    if not results.get("import") or not all(results["scans"].values()):
+    # None = nothing to scan (not a failure, but not a complete result either)
+    failed = any(ok is False for ok in results["scans"].values())
+    if failed or not results.get("import"):
         return 1
     return _exit_code([results], fail_on_gate=True)
 
@@ -689,9 +757,27 @@ def _ci_only_options(args: argparse.Namespace) -> list[str]:
     return [f"--{n.replace('_', '-')}" for n in names if getattr(args, n) is not None]
 
 
-def _ci_gate(config: ConfigManager, repo: RepositoryConfig, args) -> QualityGateConfig:
-    """Gate of a CI run: central configuration plus command line limits."""
-    gate = config.get_quality_gate(args.quality_gate or repo.quality_gate)
+def _ci_gate(
+    config: ConfigManager, repo: RepositoryConfig, args
+) -> QualityGateConfig | None:
+    """
+    Gate of a CI run: central configuration plus command line limits.
+
+    None if --quality-gate names a gate that does not exist: silently falling
+    back to the default gate could hide a typo in the pipeline definition.
+    """
+    name = args.quality_gate or repo.quality_gate
+    if args.quality_gate and args.quality_gate not in (
+        *config.quality_gates,
+        "default",
+    ):
+        logger.error(
+            "Unknown quality gate '%s' (central configuration has: %s)",
+            args.quality_gate,
+            ", ".join(sorted(config.quality_gates)) or "none",
+        )
+        return None
+    gate = config.get_quality_gate(name)
     limits = {
         f"{severity}_max": getattr(args, f"max_{severity}")
         for severity in ("critical", "high", "medium", "low")
@@ -708,29 +794,42 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
     if args.all or args.list or source is None or not source.is_dir():
         logger.error("--ci/--ci-pr need --source <checkout> and no --all/--list")
         return 1
+    if args.import_only:
+        logger.error(
+            "--import-only is not available in CI modes: a run only evaluates "
+            "its own reports"
+        )
+        return 1
     project_file = load_project_file(source)
     for warning in project_file.warnings:
         logger.warning(warning)
-    name = args.project or project_file.project
-    if not valid_project_name(name):
-        logger.error(
-            "Project name missing or invalid - use --project or %s",
-            "'project' in the project file",
-        )
+    # The project identity (gate, tracker product, SonarQube key) comes from
+    # the pipeline, never from the scanned repository.
+    name = args.project
+    if not name or not valid_project_name(name):
+        logger.error("Project name missing or invalid - use --project")
         return 1
+    if project_file.project and project_file.project != name:
+        logger.warning(
+            "'project: %s' in the project file is ignored - the project is %s",
+            project_file.project,
+            name,
+        )
     repo = find_repo_config(config, name) or RepositoryConfig(
         key=name.lower(), name=name
     )
+    gate = _ci_gate(config, repo, args)
+    if gate is None:
+        return 1
     mode = CI_PR if args.ci_pr else CI_MAIN
     results = scan_ci(
         repo,
         config,
         mode,
         source,
-        _ci_gate(config, repo, args),
+        gate,
         scanners=args.scanner,
         skip_sonarqube=args.skip_sonarqube,
-        import_only=args.import_only,
     )
     results["build_profile"] = project_file.build_profile
     _print_summary([results])
@@ -848,7 +947,7 @@ def _print_summary(results: list[dict]) -> None:
 
         print(f"\n  {project}:")
         for name, ok in scans.items():
-            icon = "OK" if ok else "FAIL"
+            icon = "SKIP" if ok is None else "OK" if ok else "FAIL"
             print(f"    {name:20s} [{icon}]")
         if imp is not None:
             icon = "OK" if imp else "FAIL"

@@ -423,6 +423,11 @@ class ConfigManager:
         return self._notifications
 
     @property
+    def quality_gates(self) -> dict[str, QualityGateConfig]:
+        """Returns the configured quality gates by name."""
+        return self._quality_gates
+
+    @property
     def trackers(self) -> TrackerConfig:
         """Returns the ticket tracker configuration."""
         return self._trackers

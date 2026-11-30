@@ -12,11 +12,24 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from scripts.executors.base import Executor, RunResult, gitleaks_args, trivy_fs_args
+from scripts.executors.base import (
+    OSV_NO_PACKAGES_EXIT,
+    Executor,
+    RunResult,
+    gitleaks_args,
+    trivy_fs_args,
+)
 from scripts.process_utils import run_cmd
 from utils.helpers import setup_logging
 
 logger = setup_logging("executors")
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+# Same suppressions as the Dependency-Check container (see its Dockerfile).
+DEFAULT_DC_SUPPRESSIONS = (
+    PROJECT_ROOT / "scanners" / "dependency-check" / "config" / "suppressions.xml"
+)
 
 # Program names looked up on PATH, first match wins.
 _PROGRAMS = {
@@ -58,6 +71,21 @@ class NativeExecutor(Executor):
 
     name = "native"
     supports_image_scans = False
+    shares_host_paths = True
+    skipped_scanners = frozenset({"unused_deps"})
+
+    @staticmethod
+    def _run(cmd: list[str], label: str, **options) -> RunResult:
+        """
+        Runs a program in an empty working directory.
+
+        Scanners read configuration and ignore files from the working
+        directory (``trivy.yaml``, ``.trivyignore``, ``.gitleaksignore``,
+        ``sonar-project.properties``); in a pipeline that is the checkout of
+        the project under test, which must not influence the scan.
+        """
+        with tempfile.TemporaryDirectory(prefix="scan-cwd-") as workdir:
+            return run_cmd(cmd, label, cwd=workdir, **options)
 
     def available(self, scanner: str) -> bool:
         if scanner in _UNSUPPORTED:
@@ -86,27 +114,33 @@ class NativeExecutor(Executor):
     ) -> RunResult:
         out_dir = report_dir / "trivy"
         out_dir.mkdir(parents=True, exist_ok=True)
-        return run_cmd(
+        return self._run(
             trivy_fs_args(severity, str(out_dir / report_name), str(repo_path)),
             f"trivy-{repo_name}",
             timeout=600,
         )
 
     def osv(self, repo_name: str, repo_path: Path) -> RunResult:
-        return run_cmd(
+        status: list[int] = []
+        result = self._run(
             ["osv-scanner", "--format", "json", "--recursive", str(repo_path)],
             f"osv-{repo_name}",
             timeout=300,
             log_output_on_error=False,
             discard_stderr=True,
+            status_out=status,
         )
+        self.osv_found_no_packages = status == [OSV_NO_PACKAGES_EXIT] and not (
+            result[1].strip()
+        )
+        return result
 
     def gitleaks(
         self, repo_name: str, repo_path: Path, report_dir: Path, report_name: str
     ) -> RunResult:
         out_dir = report_dir / "gitleaks"
         out_dir.mkdir(parents=True, exist_ok=True)
-        return run_cmd(
+        return self._run(
             gitleaks_args(str(repo_path), str(out_dir / report_name)),
             f"gitleaks-{repo_name}",
             timeout=300,
@@ -148,9 +182,16 @@ class NativeExecutor(Executor):
             args += ["--nvdDatafeed", _DEFAULT_NVD_DATAFEED]
         if os.getenv("DC_NO_UPDATE", "false").lower() in ("true", "1", "yes"):
             args.append("--noupdate")
+        suppressions = Path(
+            os.getenv("DC_SUPPRESSION_FILE", "") or DEFAULT_DC_SUPPRESSIONS
+        )
+        if suppressions.is_file():
+            args += ["--suppression", str(suppressions)]
+        elif os.getenv("DC_SUPPRESSION_FILE"):
+            logger.warning("DC_SUPPRESSION_FILE not found: %s", suppressions)
         args += shlex.split(os.getenv("DC_EXTRA_ARGS", ""))
         try:
-            ok, output = run_cmd(
+            ok, output = self._run(
                 [_program("dependency_check") or "dependency-check", *args],
                 f"dependency-check-{repo_name}",
                 timeout=timeout,
@@ -173,7 +214,7 @@ class NativeExecutor(Executor):
         token: str,
         timeout: int,
     ) -> RunResult:
-        return run_cmd(
+        return self._run(
             [
                 "sonar-scanner",
                 f"-Dsonar.projectKey={project_key}",

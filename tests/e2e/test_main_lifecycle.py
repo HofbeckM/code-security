@@ -15,12 +15,13 @@ other. The keys of the throwaway instance are generated for the run.
 # pylint: disable=protected-access,redefined-outer-name
 
 import json
+import shutil
 import subprocess
 
 import pytest
 
+from scripts import accepted_keys, scan, scanners
 from scripts import findings as findings_module
-from scripts import scan, scanners
 from scripts.config_manager import ConfigManager
 from scripts.trackers.defectdojo import TAG_AUTO_CLOSED, TAG_REOPENED
 from tests.e2e.defectdojo import defectdojo_instance
@@ -66,7 +67,9 @@ def run_fixture(dojo, workspace, monkeypatch, fixture_repo, tmp_path):
     monkeypatch.delenv("DEFECTDOJO_API_KEY", raising=False)
     monkeypatch.delenv("DEFECTDOJO_READ_API_KEY", raising=False)
 
-    def _run(project: str, variant: str, mode: str = "--ci", **keys: str) -> dict:
+    def _run(
+        project: str, variant: str, mode: str = "--ci", *options: str, **keys: str
+    ) -> dict:
         """``keys``: the DefectDojo keys of this run (none are set otherwise)."""
         for name in ("DEFECTDOJO_API_KEY", "DEFECTDOJO_READ_API_KEY"):
             monkeypatch.delenv(name, raising=False)
@@ -76,7 +79,7 @@ def run_fixture(dojo, workspace, monkeypatch, fixture_repo, tmp_path):
         (workspace.reports / project).chmod(0o777)
         fixture_repo.git("checkout", "-q", "main" if variant == BASE else variant)
         args = scan._build_parser().parse_args(
-            [mode, "--source", str(fixture_repo.path), "-p", project]
+            [mode, "--source", str(fixture_repo.path), "-p", project, *options]
         )
         code = scan._scan_ci_project(config, args)
         return {"code": code, "reports": workspace.reports / project}
@@ -230,6 +233,38 @@ def test_a_pull_request_run_honours_accepted_risks_and_writes_nothing(dojo, run)
     unaccepted = run(project, BASE, "--ci-pr")  # no reader key: strict
     assert unaccepted["code"] == 2
     assert [stable(f) for f in dojo.admin.findings(project)] == before
+
+
+def test_a_pull_request_run_reads_the_exported_file_without_any_key(
+    dojo, run, tmp_path, monkeypatch
+):
+    project = "e2e-pr-file"
+    assert run.main(project, BASE)["code"] == 2
+    for finding in dojo.admin.findings(project):
+        dojo.admin.accept_risk(finding["id"])
+    # the next main run exports what the tracker accepted
+    exported = run.main(project, BASE)
+    keys_file = exported["reports"] / accepted_keys.FILE_NAME
+    assert accepted_keys.load(keys_file, project) == set(
+        current_keys(exported["reports"])
+    )
+    artifact = tmp_path / "artifact" / accepted_keys.FILE_NAME
+    artifact.parent.mkdir()
+    shutil.copy(keys_file, artifact)
+    before = [stable(f) for f in dojo.admin.findings(project)]
+    monkeypatch.delenv("DEFECTDOJO_URL")  # no store, no key, no URL
+
+    outcome = run(project, BASE, "--ci-pr", "--accepted-keys-file", str(artifact))
+
+    assert outcome["code"] == 0  # the accepted risks do not turn the gate red
+    monkeypatch.setenv("DEFECTDOJO_URL", dojo.url)
+    assert [stable(f) for f in dojo.admin.findings(project)] == before
+    # without the file the same run is strict
+    assert run(project, BASE, "--ci-pr")["code"] == 2
+    # a damaged file is an error, not "nothing accepted"
+    artifact.write_text("{}", encoding="utf-8")
+    broken = run(project, BASE, "--ci-pr", "--accepted-keys-file", str(artifact))
+    assert broken["code"] == 1
 
 
 def test_a_ticket_with_a_legacy_key_is_adopted(dojo, run):

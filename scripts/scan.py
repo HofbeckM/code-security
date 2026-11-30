@@ -47,6 +47,7 @@ load_dotenv()
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from scripts import (
+    accepted_keys,
     baseline_gate,
     build_profile,
     ci_workspace,
@@ -449,18 +450,26 @@ def _ci_accepted_keys(
     report_dir: Path,
     mode: str,
     stats_out: dict,
+    accepted_file_keys: set[str] | None = None,
 ) -> tuple[set[str], dict | None]:
     """
     Accepted risks for the gate and the sync result (main runs only).
 
     Main run: the trackers are synchronized, the accepted keys come from the
-    primary tracker. Pull request run: nothing is written, the keys are read
-    with the read-only credentials.
+    primary tracker and are written to accepted-keys.json for pull request
+    runs. Pull request run: nothing is written, the keys come from that file
+    (accepted_file_keys) or, without it, are read with the read-only
+    credentials.
     """
     if mode == CI_PR:
+        if accepted_file_keys is not None:
+            return accepted_file_keys, None
         return read_accepted_keys(repo, config, report_dir), None
     sync = sync_trackers(repo, config, report_dir, stats_out=stats_out)
-    return set(sync["accepted_keys"]), sync
+    keys = set(sync["accepted_keys"])
+    if sync["ok"]:  # after a failed sync the set may be incomplete
+        accepted_keys.write(report_dir / accepted_keys.FILE_NAME, repo.name, keys)
+    return keys, sync
 
 
 def _stage_source(repo: RepositoryConfig, source: Path, mode: str) -> bool:
@@ -554,7 +563,7 @@ def _run_ci_scans(
     )
 
 
-def scan_ci(
+def scan_ci(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     repo: RepositoryConfig,
     config: ConfigManager,
     mode: str,
@@ -563,6 +572,7 @@ def scan_ci(
     scanners: list[str] | None = None,
     skip_sonarqube: bool = False,
     baseline: BaselineRequest | None = None,
+    accepted_file_keys: set[str] | None = None,
 ) -> dict:
     """
     Scan workflow for a pipeline: a checkout instead of a clone.
@@ -582,6 +592,9 @@ def scan_ci(
     scanned as well and only findings that the head adds make the gate fail
     (see scripts/baseline_gate.py). Without a baseline the gate counts the
     severities of all findings.
+
+    accepted_file_keys (pull requests only) are the accepted risks read from an
+    accepted-keys.json of the main run; no ticket store is read then.
     """
     results: dict = {
         "project": repo.name,
@@ -640,7 +653,16 @@ def scan_ci(
                     logger.error("No baseline: %s", base_run.missing_reason)
                     results["scans"]["baseline"] = False
                     return results
-            return _evaluate_ci(repo, config, mode, gate, report_dir, results, base_run)
+            return _evaluate_ci(
+                repo,
+                config,
+                mode,
+                gate,
+                report_dir,
+                results,
+                base_run,
+                accepted_file_keys,
+            )
     except ci_workspace.CiLockError as exc:
         logger.error("%s", exc)
         results["scans"] = {"lock": False}
@@ -655,11 +677,12 @@ def _evaluate_ci(
     report_dir: Path,
     results: dict,
     base_run: baseline_gate.BaselineRun | None = None,
+    accepted_file_keys: set[str] | None = None,
 ) -> dict:
     """Gate, SARIF and (main runs only) tracker sync of the fresh reports."""
     try:
         accepted, sync = _ci_accepted_keys(
-            repo, config, report_dir, mode, results["import_stats"]
+            repo, config, report_dir, mode, results["import_stats"], accepted_file_keys
         )
         if base_run is None:
             counts = gate_severity_counts(report_dir, accepted)
@@ -830,6 +853,13 @@ def _add_ci_arguments(parser: argparse.ArgumentParser) -> None:
         "work the same. Plain environment variables stay readable for the build",
     )
     parser.add_argument(
+        "--accepted-keys-file",
+        type=Path,
+        default=None,
+        help="accepted-keys.json written by a main run (--ci-pr only): the "
+        "accepted risks come from this file and no ticket store is read",
+    )
+    parser.add_argument(
         "--build-profile",
         choices=build_profile.KINDS,
         default=None,
@@ -880,6 +910,7 @@ def _ci_only_options(args: argparse.Namespace) -> list[str]:
     names = [
         "source",
         "secrets_file",
+        "accepted_keys_file",
         "build_profile",
         "build_command",
         "build_dir",
@@ -960,6 +991,22 @@ def _ci_options_usable(args: argparse.Namespace) -> bool:
     return True
 
 
+def _load_accepted_keys_file(
+    args: argparse.Namespace, project: str
+) -> tuple[bool, set[str] | None]:
+    """Accepted risks of --accepted-keys-file: (usable, keys or None if not given)."""
+    if args.accepted_keys_file is None:
+        return True, None
+    if not args.ci_pr:
+        logger.error("--accepted-keys-file is only for --ci-pr (a main run writes it)")
+        return False, None
+    try:
+        return True, accepted_keys.load(args.accepted_keys_file, project)
+    except accepted_keys.AcceptedKeysError as exc:
+        logger.error("Accepted risks: %s", exc)
+        return False, None
+
+
 def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
     """Pipeline run (--ci / --ci-pr) of a checkout; returns the exit code."""
     source = args.source
@@ -992,10 +1039,11 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
     # The profile never touches the gate: it only changes how SonarQube is run.
     repo = dataclasses.replace(repo, build_profile=profile)
     mode = CI_PR if args.ci_pr else CI_MAIN
+    keys_usable, accepted_file_keys = _load_accepted_keys_file(args, name)
     baseline = baseline_gate.request_from_options(
         args.gate_policy, args.baseline_ref, args.allow_missing_baseline, args.ci_pr
     )
-    if baseline is False:
+    if baseline is False or not keys_usable:
         return 1
     results = scan_ci(
         repo,
@@ -1006,6 +1054,7 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
         scanners=args.scanner,
         skip_sonarqube=args.skip_sonarqube,
         baseline=baseline,
+        accepted_file_keys=accepted_file_keys,
     )
     results["build_profile"] = profile.kind if profile else ""
     _print_summary([results])

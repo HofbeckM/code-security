@@ -115,3 +115,20 @@ a complete result either, so nothing is closed for it.
 
 - `SCAN_EXECUTOR=docker` needs the scanner containers (`docker compose up`); `native` runs the
   scanners from `PATH` (see `.env.example`).
+
+## Accepted risks as a file
+
+A pull request run does not have to ask a ticket store. A main run (`--ci`) writes the
+risks that the primary tracker accepted to `reports/<project>/accepted-keys.json` (only after
+a successful sync):
+
+```json
+{"version": 1, "project": "my-app", "keys": ["trivy|CVE-2030-0001|requirements.txt|0"]}
+```
+
+`--ci-pr --accepted-keys-file <path>` reads that file instead of DefectDojo, so the pull
+request job needs neither `DEFECTDOJO_URL` nor a key. The file is validated before anything is
+scanned: it must be valid JSON of exactly this shape, version 1, for the same `--project`
+(at most 16 MiB). Anything else ends the run with exit code 1 - it is never read as "nothing
+accepted". The option is refused with `--ci`. See [pipelines.md](pipelines.md) for how the
+templates pass the file on.

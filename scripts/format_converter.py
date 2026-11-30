@@ -262,6 +262,9 @@ def convert_sonarqube_to_generic(issues: list, output_file: Path) -> Path:
             "line": issue.get("line", 0),
             "date": _local_now().strftime("%Y-%m-%d"),
             "vuln_id_from_tool": issue.get("key", ""),
+            # Stable identity inputs (see scripts/finding_identity.py)
+            "rule": issue.get("rule", ""),
+            "hash": issue.get("hash", ""),
         }
 
         # CWE if present

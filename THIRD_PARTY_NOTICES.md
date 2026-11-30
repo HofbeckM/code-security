@@ -78,3 +78,9 @@ license; it only concerns the use of SonarQube's analysis results.
 
 License texts: <https://www.sonarsource.com/license/> and
 <https://www.sonarsource.com/license/ssal/>.
+
+## Test assets
+
+| Component | Use | License | Notes |
+|---|---|---|---|
+| SARIF 2.1.0 JSON schema (`tests/schemas/sarif-schema-2.1.0.json`) | Validates generated SARIF files in tests | OASIS IPR policy (copyright OASIS Open) | Unmodified copy of the Errata 01 schema from docs.oasis-open.org; not shipped in images or packages. See `tests/schemas/README.md`. |

@@ -34,6 +34,12 @@ existing own-analysis verification/export. Timed-out Sonar containers and
 temporary snapshots/archives are removed. Trivy does not mount the private
 Sonar work volume.
 
+Sonar's temporary cache is non-executable. Java and Node come from the pinned
+scanner image; JRE and Node auto-provisioning are disabled. A custom scanner
+image must supply compatible Java and Node binaries on its `PATH`. The runtime
+smoke fixture includes Python and JavaScript so these restrictions are exercised
+by real analyzers.
+
 ## Configuration and migration
 
 - Require Docker Engine **26 or newer** (named-volume subpaths) and a current

@@ -12,7 +12,7 @@ Start here when changing the installation. Keep credentials in the ignored
 | Service topology and secure runtime defaults | [`docker-compose.yml`](../docker-compose.yml), local/prod overlays | Both overlays are validated by CI |
 | Scanner rules and justified exceptions | [`scanners/`](../scanners) | Scanner-specific config directories; regression tests |
 | TLS proxy and trusted certificate authorities | [`deployment/proxy/`](../deployment/proxy), [`deployment/certs/`](../deployment/certs) | See their installation guides |
-| Branch rules, collaborators, Actions policy and spending budgets | GitHub repository/account settings | Maintainer-only; account budgets cannot be enforced by repository files |
+| Branch rules, collaborators, Actions policy and spending budgets | [Repository settings guide](../docs/repository-settings.md) and GitHub settings | Maintainer-only; account budgets cannot be enforced by repository files |
 
 ## Version changes
 

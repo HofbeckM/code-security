@@ -18,6 +18,7 @@ volumes of those images. Environment: ``E2E_TRIVY_IMAGE``, ``E2E_OSV_IMAGE``,
 
 import os
 import re
+import shutil
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -25,6 +26,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from tests.fixtures.fixture_repo import fixed_pin
 
 ROOT = Path(__file__).resolve().parents[2]
 OSV_IMAGE = (
@@ -117,6 +120,26 @@ def docker_available() -> bool:
         return False
 
 
+def prime_databases(repos: Path) -> None:
+    """Prepare both database caches before any network-free PR comparison."""
+    docker("exec", "trivy_scanner", "trivy", "image", "--download-db-only")
+    seed = repos / ".osv-cache-seed"
+    seed.mkdir()
+    (seed / "requirements.txt").write_text(fixed_pin() + "\n", encoding="utf-8")
+    try:
+        result = docker(
+            "exec", "osv_scanner", "/osv-scanner", "scan", "source",
+            "--offline-vulnerabilities", "--download-offline-databases",
+            "--format", "json", "--lockfile", "/scan/.osv-cache-seed/requirements.txt",
+            check=False,
+        )  # fmt: skip
+        # A seed package can gain advisories; findings are a successful scan.
+        if result.returncode not in (0, 1):
+            raise RuntimeError(f"OSV cache priming failed: {result.stderr}")
+    finally:
+        shutil.rmtree(seed)
+
+
 @contextmanager
 def scanner_workspace(root: Path) -> Iterator[SimpleNamespace]:
     """Scanner containers on a shared repos/reports folder pair below ``root``."""
@@ -141,8 +164,7 @@ def scanner_workspace(root: Path) -> Iterator[SimpleNamespace]:
                 "-v", f"{reports}:/reports", "-v", f"{repos}:/scan:ro",
                 *volumes, image_for(name), "-f", "/dev/null",
             )  # fmt: skip
-        # database once, so that the frozen base scan finds one
-        docker("exec", "trivy_scanner", "trivy", "image", "--download-db-only")
+        prime_databases(repos)
         yield SimpleNamespace(repos=repos, reports=reports)
     finally:
         for name in SCANNERS:

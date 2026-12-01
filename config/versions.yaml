@@ -60,6 +60,12 @@ actions:
   github/codeql-action/upload-sarif:
     version: v4.39.5
     sha: 915412ff23e8b7659517e607487dbeae018f2934
+  github/codeql-action/init:
+    version: v4.39.5
+    sha: 915412ff23e8b7659517e607487dbeae018f2934
+  github/codeql-action/analyze:
+    version: v4.39.5
+    sha: 915412ff23e8b7659517e607487dbeae018f2934
 arguments:
   agent/Dockerfile:
     AZP_AGENT_VERSION: 5.282.0

@@ -24,16 +24,16 @@ cleanup() {
     status=$?
     if [[ $status != 0 ]]; then
         "${compose[@]}" ps -a || true
-        "${compose[@]}" logs --tail 100 faraday faraday-worker faraday-beat mcp-server sonarqube || true
+        "${compose[@]}" logs --tail 100 faraday faraday-worker faraday-beat mcp-server sonarqube docker-broker arq-worker || true
     fi
     "${compose[@]}" down --volumes --remove-orphans || true
     exit "$status"
 }
 trap cleanup EXIT
 
-mkdir -p data repos reports .runtime-source
-git archive HEAD | tar -x -C .runtime-source
-cat > .runtime-smoke.yaml <<'YAML'
+mkdir -p data repos reports repos/.runtime-source
+git archive HEAD | tar -x -C repos/.runtime-source
+cat > config/runtime-smoke.yaml <<'YAML'
 global:
   scanners: [trivy, osv, gitleaks]
 trackers:
@@ -43,7 +43,7 @@ YAML
 
 "${compose[@]}" --parallel 2 build
 "${compose[@]}" up -d --wait --wait-timeout 360
-for service in faraday-worker faraday-beat arq-worker mcp-server; do
+for service in faraday-worker faraday-beat arq-worker mcp-server docker-broker; do
     container=$("${compose[@]}" ps -q "$service")
     test -n "$container"
     test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
@@ -109,8 +109,44 @@ PY
 # Source scan with real container scanners; no tracker writes or image-scan scope
 # is hidden inside the source gate. Image builds and runtime health are separate.
 "${compose[@]}" exec -T -e TRIVY_IMAGE_SCAN=false arq-worker \
-    python scripts/scan.py --ci --source /workspace/.runtime-source \
-    --project self --branch main --config /workspace/.runtime-smoke.yaml \
+    python scripts/scan.py --ci --source /workspace/repos/.runtime-source \
+    --project self --branch main --config /workspace/config/runtime-smoke.yaml \
     --fail-on-gate --max-critical 0 --max-high 0
 test -s reports/self/merged.sarif
 echo "Full stack started, MCP verified, three-scanner source gate passed."
+
+# A local-only image proves the archive path without sharing the daemon.
+docker build -t codeanalytics/broker-smoke:integration - <<'DOCKERFILE'
+FROM scratch
+COPY <<'MARKER' /broker-marker.txt
+synthetic
+MARKER
+LABEL purpose=broker-isolation-smoke
+DOCKERFILE
+
+# Short-lived token only in this throwaway SonarQube. Never print it, write it
+# into source or include it in Docker command arguments.
+SONAR_TOKEN="$(uv run python - <<'PY'
+import secrets
+import time
+import requests
+base = "http://127.0.0.1:9001"
+for _ in range(120):
+    if requests.get(base + "/api/system/status", timeout=10).json().get("status") == "UP":
+        break
+    time.sleep(2)
+else:
+    raise RuntimeError("SonarQube did not become ready")
+password = secrets.token_urlsafe(32)
+reply = requests.post(base + "/api/users/change_password", auth=("admin", "admin"),
+                      data={"login": "admin", "previousPassword": "admin", "password": password}, timeout=15)
+reply.raise_for_status()
+reply = requests.post(base + "/api/user_tokens/generate", auth=("admin", password),
+                      data={"name": "disposable-broker-smoke"}, timeout=15)
+reply.raise_for_status()
+print(reply.json()["token"])
+PY
+)"
+export SONAR_TOKEN
+"${compose[@]}" exec -T -e SONAR_TOKEN arq-worker python - < tests/e2e/broker_smoke.py
+unset SONAR_TOKEN

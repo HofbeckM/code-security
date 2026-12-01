@@ -3,8 +3,8 @@
 # =============================================================================
 
 # Only provides the statically linked Docker client. The container controls the
-# scanners via the mounted socket of the HOST daemon and therefore needs
-# only the client - no dockerd, containerd or runc.
+# scanners in broker mode via the HOST daemon. Only the broker receives its
+# socket; the worker uses private RPC. No dockerd, containerd or runc is needed.
 # CVE reports for this tag only affect the build stage: only this one binary
 # ends up in the final image, no package of this base image.
 FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
@@ -104,6 +104,14 @@ ENV PATH=/opt/venv/bin:$PATH \
 # Copy scripts
 COPY scripts/ /workspace/scripts/
 COPY utils/ /workspace/utils/
+
+# Worker and broker run unprivileged; only the broker gets the socket group.
+RUN groupadd --gid 1000 worker \
+    && useradd --uid 1000 --gid 1000 --create-home worker \
+    && mkdir -p /run/docker-broker /var/lib/docker-broker /var/lib/docker-broker-images \
+    && chown worker:worker /run/docker-broker /var/lib/docker-broker /var/lib/docker-broker-images \
+    && chmod 0777 /run/docker-broker /var/lib/docker-broker /var/lib/docker-broker-images
+USER worker
 
 # Deliberately no ENTRYPOINT: the image runs the arq-worker and ad hoc commands
 # (e.g. "docker compose run arq-worker python scripts/scan.py ..."), each with

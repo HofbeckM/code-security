@@ -67,10 +67,10 @@ so that nobody has to rediscover them.
 - **Network capture of the offline guarantee.** Pull request runs are documented and tested
   to use only local databases. A packet capture that shows no outgoing traffic during such a
   run was not recorded.
-- **Report-task location with a real SonarQube.** The export finds `report-task.txt` under
-  the scanner's working folder (`.scannerwork`, the .NET scanner's `.sonarqube/out/.sonar`, the
-  Docker executor's mounted folder). The lookup and the API calls are tested against a fake
-  server; a run against a real SonarQube is still to be recorded.
+- **Sonar integration scope.** Full-stack CI includes a real CLI analysis through
+  the isolated broker, report-task verification and own-analysis export. A real
+  .NET SonarScanner build/analysis remains unmeasured; its lookup/API contracts
+  still use test doubles.
 - **Real pipeline runs.** The Azure and GitHub templates are linted and expanded in tests,
   but no run on a real organisation or repository was done.
 - **Renovate lookups of agent tool versions.** Lookups against GitHub need a token; the

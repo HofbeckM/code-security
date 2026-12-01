@@ -7,7 +7,8 @@ packaging around the same tested modules. Its entry points remain stable.
 |---|---|
 | `config/` | Central configuration guide, version inventory, update policy, scan configuration |
 | `scripts/scan.py` | CLI orchestration: checkout, scanners, parsing, sync and gate |
-| `scripts/executors/` | Native and Docker execution; shared command policy |
+| `scripts/executors/` | Native, operator Docker CLI and unprivileged broker execution |
+| `scripts/docker_broker/` | Closed Unix RPC policy and project-scoped host Docker access |
 | `scripts/trackers/` | Tracker clients and ticket lifecycle rules |
 | `scripts/mcp_server/` | MCP protocol, authorization, tools and audit log |
 | `scripts/arq_worker.py`, `scan_runs.py` | Queue, schedules and run history |
@@ -28,8 +29,9 @@ quality gate and SARIF export use normalized findings. Ticket synchronization
 is optional; pull-request mode never creates a tracker write client.
 
 MCP requests are authorized before dispatch. Scan execution is delegated to the
-ARQ worker; the MCP container has no Docker socket. The worker's Docker socket
-is a documented host-privilege boundary: use a dedicated host or VM.
+unprivileged ARQ worker. Neither it nor Trivy has a host Docker socket. The
+private semantic broker is the remaining trusted host boundary; see
+[Docker isolation](docker-isolation.md) for its finite policy and migration.
 
 Changes to shared behavior belong in the Python modules, with Dockerfiles
 responsible for packaging only. Put configuration in the locations listed in

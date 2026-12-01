@@ -12,6 +12,7 @@ Start here when changing the installation. Keep credentials in the ignored
 | Service topology and secure runtime defaults | [`docker-compose.yml`](../docker-compose.yml), local/prod overlays | Both overlays are validated by CI |
 | Scanner rules and justified exceptions | [`scanners/`](../scanners) | Scanner-specific config directories; regression tests |
 | Report UI headers and HTML isolation | [`deployment/nginx/reports.conf`](../deployment/nginx/reports.conf) | Full-stack CI checks CORS, CSP, MIME safety and error responses |
+| Allowed Docker operations, local images, snapshots and Sonar limits | [`docker-broker.yaml`](docker-broker.yaml) | Restart docker-broker; see [Docker isolation](../docs/docker-isolation.md) |
 | TLS proxy and trusted certificate authorities | [`deployment/proxy/`](../deployment/proxy), [`deployment/certs/`](../deployment/certs) | See their installation guides |
 | Branch rules, collaborators, Actions policy and spending budgets | [Repository settings guide](../docs/repository-settings.md) and GitHub settings | Maintainer-only; account budgets cannot be enforced by repository files |
 

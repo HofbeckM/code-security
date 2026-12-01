@@ -80,6 +80,22 @@ def message(operation="trivy_fs", **params):
             report_name="x.json",
             timeout=60,
         ),
+        message(
+            "zap_scan",
+            repo_name="demo",
+            url="https://:pass@host/",
+            scan_type="full",
+            report_name="x.json",
+            timeout=60,
+        ),
+        message(
+            "zap_scan",
+            repo_name="demo",
+            url="https://@host/",
+            scan_type="full",
+            report_name="x.json",
+            timeout=60,
+        ),
         {**message("health"), "frozen": "false"},
     ],
 )
@@ -289,6 +305,9 @@ def test_sonar_only_mounts_private_volume_subpaths_and_fixed_image(
     )
     assert sum(arg == "--mount" for arg in argv) == 2
     assert "--read-only" in argv and "--cap-drop" in argv and "--pids-limit" in argv
+    assert "noexec" in argv[argv.index("--tmpfs") + 1].split(",")
+    assert "-Dsonar.scanner.skipJreProvisioning=true" in argv
+    assert "-Dsonar.scanner.skipNodeProvisioning=true" in argv
     assert "sha256:reviewed-image" in argv
     assert "synthetic-token" not in " ".join(argv)
     assert options["env"]["SONAR_TOKEN"] == "synthetic-token"

@@ -12,10 +12,8 @@ from scripts.executors.base import (
     gitleaks_args,
     osv_db_args,
     sonar_source_args,
-    trivy_db_args,
     trivy_fs_args,
-    trivy_quiet_args,
-    trivy_report_args,
+    trivy_image_args,
 )
 from scripts.process_utils import (
     ensure_container_running,
@@ -59,6 +57,13 @@ class DockerExecutor(Executor):
     name = "docker"
     supports_image_scans = True
 
+    def _run(self, cmd, label, **options):
+        return run_cmd(cmd, label, **options)
+
+    @staticmethod
+    def _report_dirs(report_dir, *names):
+        return ensure_report_dirs(report_dir, *names)
+
     def available(self, scanner: str) -> bool:
         container = SCANNER_CONTAINERS.get(scanner)
         if container is None:
@@ -80,8 +85,8 @@ class DockerExecutor(Executor):
         container = SCANNER_CONTAINERS["trivy"]
         # Created on the host side (world-writable): the unprivileged container
         # user can write into them and the next run can empty them again.
-        ensure_report_dirs(report_dir, "trivy", TRIVY_IMAGE_SUBDIR)
-        return run_cmd(
+        self._report_dirs(report_dir, "trivy", TRIVY_IMAGE_SUBDIR)
+        return self._run(
             [
                 "docker",
                 "exec",
@@ -105,36 +110,31 @@ class DockerExecutor(Executor):
         severity: str,
         timeout: int,
     ) -> RunResult:
-        return run_cmd(
+        return self._trivy_image(repo_name, image, index, severity, timeout)
+
+    def _trivy_image(self, repo_name, image, index, severity, timeout, archive=None):
+        """One server-side builder for registry and archive image scans."""
+        return self._run(
             [
                 "docker",
                 "exec",
                 SCANNER_CONTAINERS["trivy"],
-                "trivy",
-                "image",
-                *trivy_db_args(self.databases_frozen),
-                # First the registry (current state of the tag), then the local
-                # Docker daemon (e.g. locally built or already pulled images).
-                "--image-src",
-                "remote,docker",
-                "--scanners",
-                "vuln",
-                *trivy_report_args(
+                *trivy_image_args(
+                    repo_name,
+                    image,
+                    index,
                     severity,
-                    f"/reports/{repo_name}/{TRIVY_IMAGE_SUBDIR}/image-{index}.json",
+                    timeout,
+                    self.databases_frozen,
+                    archive=archive,
                 ),
-                "--skip-java-db-update",
-                *trivy_quiet_args(),
-                "--timeout",
-                f"{max(timeout - 30, 60)}s",
-                image,
             ],
             f"trivy-image-{repo_name}-{index}",
             timeout=timeout,
         )
 
     def cleanup_trivy_images(self, repo_name: str) -> bool:
-        ok, _ = run_cmd(
+        ok, _ = self._run(
             [
                 "docker",
                 "exec",
@@ -153,7 +153,7 @@ class DockerExecutor(Executor):
         # Binary is located at /osv-scanner (not in PATH)
         # Capture JSON only. Pass paths as arguments, never interpolate a shell.
         status: list[int] = []
-        result = run_cmd(
+        result = self._run(
             [
                 "docker",
                 "exec",
@@ -185,11 +185,11 @@ class DockerExecutor(Executor):
         container = SCANNER_CONTAINERS["dependency_check"]
         # Dependency-Check runs as UID 1000: the host side creates the
         # (world-writable) report directory.
-        ensure_report_dirs(report_dir, "dependency_check")
+        self._report_dirs(report_dir, "dependency_check")
         # The scan logic (NVD key, suppressions, report renaming) lives in the
         # container wrapper so that the API key does not show up in the
         # process list.
-        return run_cmd(
+        return self._run(
             [
                 "docker",
                 "exec",
@@ -211,8 +211,8 @@ class DockerExecutor(Executor):
         self, repo_name: str, repo_path: Path, report_dir: Path, report_name: str
     ) -> RunResult:
         container = SCANNER_CONTAINERS["gitleaks"]
-        ensure_report_dirs(report_dir, "gitleaks")
-        return run_cmd(
+        self._report_dirs(report_dir, "gitleaks")
+        return self._run(
             [
                 "docker",
                 "exec",
@@ -227,7 +227,7 @@ class DockerExecutor(Executor):
         )
 
     def zap_prepare(self, repo_name: str, report_dir: Path) -> bool:
-        return ensure_report_dirs(report_dir, "zap")
+        return self._report_dirs(report_dir, "zap")
 
     def zap_scan(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -238,7 +238,7 @@ class DockerExecutor(Executor):
         report_name: str,
         timeout: int,
     ) -> RunResult:
-        return run_cmd(
+        return self._run(
             [
                 "docker",
                 "exec",
@@ -283,7 +283,7 @@ class DockerExecutor(Executor):
         # Run sonar-scanner-cli in the Docker network. The token travels in the
         # environment ("-e SONAR_TOKEN" without a value takes it from the
         # environment of this call), never in the argument list.
-        return run_cmd(
+        return self._run(
             [
                 "docker",
                 "run",

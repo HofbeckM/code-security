@@ -127,6 +127,27 @@ def trivy_fs_args(
     ]
 
 
+def trivy_image_args(repo_name, image, index, severity, timeout, frozen, archive=None):
+    """Image scan options shared by direct Docker and the archive broker."""
+    source = ["--input", archive] if archive else ["--image-src", "remote,docker"]
+    return [
+        "trivy",
+        "image",
+        *trivy_db_args(frozen),
+        *source,
+        "--scanners",
+        "vuln",
+        *trivy_report_args(
+            severity, f"/reports/{repo_name}/{TRIVY_IMAGE_SUBDIR}/image-{index}.json"
+        ),
+        "--skip-java-db-update",
+        *trivy_quiet_args(),
+        "--timeout",
+        f"{max(timeout - 30, 60)}s",
+        *([] if archive else [image]),
+    ]
+
+
 def gitleaks_args(source: str, report_path: str) -> list[str]:
     """Gitleaks arguments shared by all executors."""
     return [

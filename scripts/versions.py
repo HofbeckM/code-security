@@ -13,7 +13,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = Path("config/versions.yaml")
-PIN = re.compile(r"[\w./-]+:[\w.-]+@sha256:[a-f0-9]{64}\Z")
+PIN = re.compile(r"[\w./:-]+:[\w.-]+@sha256:[a-f0-9]{64}\Z")
 
 
 def repository(ref: str) -> str:
@@ -53,15 +53,19 @@ def _replace_image(text: str, ref: str) -> str:
     return pattern.sub(lambda m: tag + (m["split"] or "") + "@" + digest, text)
 
 
-def render(root: Path, data: dict) -> dict[Path, str]:
-    """Return changed files without writing them; all references stay explicit."""
+def managed_paths(root: Path, data: dict) -> set[Path]:
+    """Source files governed by the version inventory (never runtime checkouts)."""
     paths = {
-        *root.glob("deployment/*/Dockerfile"),
-        *root.glob("scanners/*/Dockerfile"),
-        root / "agent/Dockerfile",
+        root / "Dockerfile",
+        *root.glob("deployment/**/Dockerfile"),
+        *root.glob("scanners/**/Dockerfile"),
+        *root.glob("agent/**/Dockerfile"),
         *root.glob("docker-compose*.yml"),
+        *root.glob("docker-compose*.yaml"),
         *root.glob(".github/workflows/*.yml"),
+        *root.glob(".github/workflows/*.yaml"),
         *root.glob("templates/github/*.yml"),
+        *root.glob("templates/github/*.yaml"),
         root / "scripts/executors/docker.py",
         root / "tests/dotnet_smoke.sh",
         *root.glob("tests/e2e/*.py"),
@@ -69,10 +73,67 @@ def render(root: Path, data: dict) -> dict[Path, str]:
         root / ".mise.toml",
     }
     paths.update(_safe_path(root, p) for p in data.get("arguments", {}))
-    changes = {}
-    for path in sorted(paths):
-        if not path.is_file():
+    return {path for path in paths if path.is_file()}
+
+
+def _check_image(ref: str, data: dict, path: Path) -> None:
+    if repository(ref) not in {repository(image) for image in data["images"].values()}:
+        raise ValueError(
+            f"Unmanaged image in {path}: {ref}; add its reviewed pin to the manifest"
+        )
+
+
+def _check_dockerfile(text: str, data: dict, path: Path) -> None:
+    stages = {"scratch"}
+    for line in text.replace("\\\n", " ").splitlines():
+        parts = line.split()
+        if not parts or parts[0].upper() != "FROM":
             continue
+        parts = [part for part in parts[1:] if not part.startswith("--platform=")]
+        if not parts:
+            raise ValueError(f"Missing FROM image in {path}")
+        if parts[0].lower() not in stages:
+            _check_image(parts[0], data, path)
+        if len(parts) >= 3 and parts[1].upper() == "AS":
+            stages.add(parts[2].lower())
+
+
+def validate_references(root: Path, data: dict, rendered: dict[Path, str]) -> None:
+    """Reject new unmanaged dependencies, not just drift of known references."""
+    for path in managed_paths(root, data):
+        text = rendered.get(path, path.read_text(encoding="utf-8"))
+        if path.name == "Dockerfile":
+            _check_dockerfile(text, data, path.relative_to(root))
+        if path.suffix not in (".yml", ".yaml"):
+            continue
+        for action in re.findall(r"(?m)^\s*-?\s*uses:\s*([^\s#]+)", text):
+            action = action.strip("\"'")
+            if action.startswith("./"):
+                continue
+            if action.startswith("docker://"):
+                _check_image(
+                    action.removeprefix("docker://"), data, path.relative_to(root)
+                )
+                continue
+            name, _, sha = action.rpartition("@")
+            if name not in data["actions"] or sha != data["actions"][name]["sha"]:
+                raise ValueError(
+                    f"Unmanaged or unpinned action in {path.relative_to(root)}: "
+                    f"{action}"
+                )
+        if "compose" in path.name:
+            for image in re.findall(r"(?m)^\s*image:\s*([^\s#]+)", text):
+                image = image.strip("\"'")
+                # Locally built images have no registry digest before publishing.
+                if image.startswith("${IMAGE_PREFIX:-codeanalytics}/"):
+                    continue
+                _check_image(image, data, path.relative_to(root))
+
+
+def render(root: Path, data: dict) -> dict[Path, str]:
+    """Return changed files without writing them; all references stay explicit."""
+    changes = {}
+    for path in sorted(managed_paths(root, data)):
         original = path.read_text(encoding="utf-8")
         text = original
         for ref in data["images"].values():
@@ -147,6 +208,7 @@ def main(argv=None) -> int:
         if args.import_file:
             import_file(ROOT, data, args.import_file)
         changes = render(ROOT, data)
+        validate_references(ROOT, data, changes)
     except (OSError, ValueError, KeyError, yaml.YAMLError) as exc:
         parser.exit(1, f"Version configuration error: {exc}\n")
     for path, text in changes.items():

@@ -332,8 +332,14 @@ def test_docker_frozen_databases(tmp_path, monkeypatch):
     trivy, osv, dependency_check = _docker_calls(tmp_path, monkeypatch, True)
 
     assert trivy[3:7] == ["trivy", "fs", "--skip-db-update", "--offline-scan"]
-    assert "/osv-scanner --offline-vulnerabilities --offline --format" in osv[-1]
-    assert "download" not in osv[-1]
+    assert osv[3:7] == [
+        "/osv-scanner",
+        "--offline-vulnerabilities",
+        "--offline",
+        "--format",
+    ]
+    assert "--download-offline-databases" not in osv
+    assert "sh" not in osv
     assert dependency_check[:7] == [
         "docker",
         "exec",
@@ -349,9 +355,11 @@ def test_docker_head_side_downloads_the_osv_database(tmp_path, monkeypatch):
     trivy, osv, dependency_check = _docker_calls(tmp_path, monkeypatch, False)
 
     assert "--skip-db-update" not in trivy
-    assert "/osv-scanner --offline-vulnerabilities --download-offline-databases " in (
-        osv[-1]
-    )
+    assert osv[3:6] == [
+        "/osv-scanner",
+        "--offline-vulnerabilities",
+        "--download-offline-databases",
+    ]
     assert "DC_NO_UPDATE=true" not in dependency_check
 
 
@@ -359,7 +367,7 @@ def test_docker_without_policy_keeps_the_commands(tmp_path, monkeypatch):
     trivy, osv, dependency_check = _docker_calls(tmp_path, monkeypatch, None)
 
     assert "--skip-db-update" not in trivy
-    assert "offline" not in osv[-1]
+    assert "--offline-vulnerabilities" not in osv
     assert "DC_NO_UPDATE=true" not in dependency_check
 
 

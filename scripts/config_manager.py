@@ -298,14 +298,18 @@ class ConfigManager:
 
     def reload(self) -> None:
         """Reloads the configuration."""
+        raw = {}
         if not self.config_path.exists():
             logger.warning("Configuration file not found: %s", self.config_path)
-            return
-
-        logger.info("Loading configuration from %s", self.config_path)
-
-        with open(self.config_path, "r", encoding="utf-8") as f:
-            self._raw_config = yaml.safe_load(f) or {}
+        else:
+            logger.info("Loading configuration from %s", self.config_path)
+            with open(self.config_path, "r", encoding="utf-8") as f:
+                raw = yaml.safe_load(f) or {}
+        if not isinstance(raw, dict):
+            raise TypeError("Repository configuration must be a mapping")
+        self._raw_config = raw
+        self._repositories = {}
+        self._quality_gates = {}
 
         self._parse_global()
         self._parse_repositories()
@@ -334,6 +338,18 @@ class ConfigManager:
         repos_config = self._raw_config.get("repositories", {})
 
         for key, repo_data in repos_config.items():
+            name = repo_data.get("name", key)
+            if not isinstance(name, str) or not valid_project_name(name):
+                raise ValueError(
+                    f"Invalid repository name for {key!r}: {name!r}; use 1-64 "
+                    "letters, digits, dots, underscores or hyphens, starting "
+                    "with a letter or digit"
+                )
+            if any(
+                r.name.casefold() == name.casefold()
+                for r in self._repositories.values()
+            ):
+                raise ValueError(f"Duplicate repository directory name: {name!r}")
             # Parse deployments
             deployments = []
             for deploy_data in repo_data.get("deployments", []):
@@ -350,7 +366,7 @@ class ConfigManager:
 
             self._repositories[key] = RepositoryConfig(
                 key=key,
-                name=repo_data.get("name", key),
+                name=name,
                 # azure_devops_url: older configurations
                 url=repo_data.get("url") or repo_data.get("azure_devops_url", ""),
                 branch=repo_data.get("branch", self._global.default_branch),

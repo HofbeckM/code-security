@@ -60,6 +60,11 @@ headers = {
     "Authorization": "Bearer " + os.environ["MCP_AUTH_TOKEN"],
     "Accept": "application/json, text/event-stream",
 }
+invalid = requests.post(base + "/mcp", headers=headers, json={
+    "jsonrpc": "2.0", "id": 0, "method": "tools/call", "params": "invalid",
+}, timeout=15)
+assert invalid.status_code == 400
+assert invalid.json()["error"]["code"] == -32602
 reply = requests.post(base + "/mcp", headers=headers, json={
     "jsonrpc": "2.0", "id": 1, "method": "initialize",
     "params": {"protocolVersion": "2025-11-25", "capabilities": {},
@@ -73,6 +78,32 @@ reply = requests.post(base + "/mcp", headers=headers, json={
 reply.raise_for_status()
 assert reply.json()["result"]["tools"]
 print("Health, unauthenticated rejection, MCP initialize and tools/list passed")
+
+# The optional report UI must not expose findings to arbitrary websites or
+# execute HTML/scripts included in a generated scanner report.
+from pathlib import Path
+report_root = Path("reports")
+(report_root / "header-check.json").write_text('{"synthetic": true}')
+(report_root / "header-check.html").write_text("<script>window.synthetic = true</script>")
+(report_root / "header-check.sarif").write_text('{"runs": []}')
+(report_root / ".private-check").write_text("synthetic")
+try:
+    for path, status in (("/", 200), ("/header-check.json", 200),
+                         ("/header-check.html", 200), ("/header-check.sarif", 200),
+                         ("/health", 200), ("/missing-check", 404),
+                         ("/.private-check", 403)):
+        response = requests.get("http://127.0.0.1:8088" + path,
+                                headers={"Origin": "https://untrusted.example"}, timeout=10)
+        assert response.status_code == status, (path, response.status_code)
+        assert "Access-Control-Allow-Origin" not in response.headers, path
+        assert response.headers["X-Content-Type-Options"] == "nosniff", path
+        assert response.headers["Cache-Control"] == "no-store", path
+        policy = response.headers["Content-Security-Policy"]
+        assert "sandbox;" in policy and "allow-scripts" not in policy, path
+    print("Report UI: no cross-origin read access, sandboxed HTML and protected errors passed")
+finally:
+    for name in ("header-check.json", "header-check.html", "header-check.sarif", ".private-check"):
+        (report_root / name).unlink(missing_ok=True)
 PY
 
 # Source scan with real container scanners; no tracker writes or image-scan scope

@@ -5,8 +5,9 @@ so that nobody has to rediscover them.
 
 ## Existing code base
 
-- **ruff `EXE001`.** Eight existing scripts have a shebang line but no executable bit, so
-  `ruff check` reports eight `EXE001` findings. Either set the bit or drop the shebang.
+- **Executable entry points.** CI invokes Python and shell scripts through their
+  interpreter. Some helper files intentionally have no executable bit; use the
+  documented `python ...`, `bash ...` and Make targets to run them.
 - **Fixed container names.** The services in `docker-compose.yml` use fixed `container_name`
   values, so two copies of the stack on one Docker host collide. Remove the names (or make them
   depend on the project name) to run several stacks side by side.
@@ -27,6 +28,13 @@ so that nobody has to rediscover them.
 - **Gitleaks rule `curl-auth-user`.** It produces false positives on documentation and test
   files that show `curl -u user:password` examples. Allow-list such paths in the central
   configuration.
+- **Trivy result coverage.** Vulnerabilities, secrets and failed misconfiguration
+  checks are normalized into tickets, SARIF and the quality gate. Secret match/code
+  snippets are omitted from those exports. Misconfiguration scanning still needs
+  to be enabled explicitly in Trivy; license and crypto results are not normalized.
+- **Secret identity.** Identical Trivy secret rules in the same file are separated
+  by report order without storing a secret or its hash. Removing an earlier,
+  indistinguishable occurrence can transfer its stable key to the remaining one.
 
 ## Pipelines and SonarQube
 

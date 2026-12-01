@@ -11,6 +11,7 @@ Start here when changing the installation. Keep credentials in the ignored
 | Credentials, profiles, ports, users, queues, memory limits | [`.env.example`](../.env.example) copied to `.env.local` / `.env.prod` | `docker compose --env-file ... config -q` |
 | Service topology and secure runtime defaults | [`docker-compose.yml`](../docker-compose.yml), local/prod overlays | Both overlays are validated by CI |
 | Scanner rules and justified exceptions | [`scanners/`](../scanners) | Scanner-specific config directories; regression tests |
+| Report UI headers and HTML isolation | [`deployment/nginx/reports.conf`](../deployment/nginx/reports.conf) | Full-stack CI checks CORS, CSP, MIME safety and error responses |
 | TLS proxy and trusted certificate authorities | [`deployment/proxy/`](../deployment/proxy), [`deployment/certs/`](../deployment/certs) | See their installation guides |
 | Branch rules, collaborators, Actions policy and spending budgets | [Repository settings guide](../docs/repository-settings.md) and GitHub settings | Maintainer-only; account budgets cannot be enforced by repository files |
 
@@ -35,6 +36,11 @@ need a vendor checksum and an append-only `agent/versions.lock` entry. Python
 packages use `uv lock --upgrade`; export `agent/requirements.lock` afterwards as
 documented in [ci-agent.md](../docs/ci-agent.md).
 
+New external Docker base images, Compose images and Actions must also be listed
+in the central manifest. The check rejects floating tags, missing image digests
+and unmanaged dependencies. Local Docker stages and locally built Compose image
+tags are allowed; they do not represent downloads from an upstream registry.
+
 Image digests identify upstream images. Locally built application images cannot
 have a reproducible registry digest before they are built and published; their
 Compose tags remain controlled through `IMAGE_PREFIX` / `IMAGE_TAG`.
@@ -50,6 +56,15 @@ are kept in the production overlay.
 `trackers.default: []` disables ticket synchronization. Use it for standalone
 self-scans. Keep `trackers.github.allow_public_repositories: false` for normal
 security scanning so findings are not accidentally published as public issues.
+
+Repository names become directory names and must begin with a letter or digit,
+followed by letters, digits, dots, underscores or hyphens (64 characters maximum).
+Directory names must be unique, ignoring case. Reloading the configuration drops
+deleted repositories and quality gates instead of retaining their previous values.
+
+The optional report UI is same-origin only. HTML reports are sandboxed static
+documents; embedded scripts and forms are disabled. Keep it on loopback or behind
+an authenticated reverse proxy. These headers do not add authentication to the UI.
 
 See [repository architecture](../docs/architecture.md),
 [upgrade procedure](../docs/upgrading.md), and

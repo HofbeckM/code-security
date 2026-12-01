@@ -12,7 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_repository_pins_match_the_central_manifest():
-    assert not versions.render(ROOT, versions.load_manifest(ROOT))
+    data = versions.load_manifest(ROOT)
+    assert not versions.render(ROOT, data)
+    versions.validate_references(ROOT, data, {})
 
 
 def test_a_changed_image_updates_both_dockerfile_and_split_python_reference(tmp_path):
@@ -59,3 +61,45 @@ def test_import_cannot_leave_the_repository(tmp_path, relative):
 def test_manifest_rejects_missing_concrete_tags_or_digests(ref):
     with pytest.raises(ValueError, match="concrete tag"):
         versions.repository(ref)
+
+
+@pytest.mark.parametrize(
+    "reference", ["python:latest", "unknown:1@sha256:" + "a" * 64, "${BASE}"]
+)
+def test_new_unpinned_or_unmanaged_docker_images_fail(tmp_path, reference):
+    path = tmp_path / "Dockerfile"
+    path.write_text(f"FROM {reference}\n")
+    with pytest.raises(ValueError):
+        versions.validate_references(tmp_path, {"images": {}, "actions": {}}, {})
+
+
+@pytest.mark.parametrize(
+    "action", ["unknown/action@" + "a" * 40, "actions/checkout@v7"]
+)
+def test_new_unmanaged_actions_and_floating_tags_fail(tmp_path, action):
+    path = tmp_path / ".github/workflows/test.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(f"steps:\n  - uses: {action}\n")
+    with pytest.raises(ValueError, match="action"):
+        versions.validate_references(tmp_path, {"images": {}, "actions": {}}, {})
+
+
+def test_local_stages_scratch_and_local_actions_need_no_remote_pin(tmp_path):
+    image = "localhost:5000/reviewed:1.0@sha256:" + "a" * 64
+    (tmp_path / "Dockerfile").write_text(
+        f"FROM {image} AS base\nFROM base AS final\nFROM scratch\n"
+    )
+    path = tmp_path / ".github/workflows/test.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text("steps:\n  - uses: ./.github/actions/local\n")
+    versions.validate_references(
+        tmp_path, {"images": {"base": image}, "actions": {}}, {}
+    )
+
+
+def test_unpinned_upstream_compose_image_is_rejected(tmp_path):
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n  cache:\n    image: redis:latest\n"
+    )
+    with pytest.raises(ValueError, match="concrete tag"):
+        versions.validate_references(tmp_path, {"images": {}, "actions": {}}, {})

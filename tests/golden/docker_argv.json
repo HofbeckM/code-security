@@ -110,9 +110,11 @@
         "docker",
         "exec",
         "osv_scanner",
-        "sh",
-        "-c",
-        "/osv-scanner --format json --recursive /scan/demo 2>/dev/null"
+        "/osv-scanner",
+        "--format",
+        "json",
+        "--recursive",
+        "/scan/demo"
       ],
       300
     ]

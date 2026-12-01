@@ -6,7 +6,8 @@ It does not contain credentials or apply account changes from CI.
 
 ## Access and review
 
-The repository is public: anyone can read it or propose a change through a fork.
+The repository is public: anyone can read and fork it. Pull request creation is
+currently limited to collaborators in the repository's General settings.
 Only explicitly authorized collaborators can push to its branches. Publishing a
 commit in a fork does not change this repository. Protect the default branch
 with pull requests, signed commits, a required review and restrictions against

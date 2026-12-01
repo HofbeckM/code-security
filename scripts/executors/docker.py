@@ -151,25 +151,24 @@ class DockerExecutor(Executor):
     def osv(self, repo_name: str, repo_path: Path) -> RunResult:
         # OSV writes to stdout instead of --output
         # Binary is located at /osv-scanner (not in PATH)
-        # stderr is redirected inside the container, only stdout (JSON) is captured
+        # Capture JSON only. Pass paths as arguments, never interpolate a shell.
         status: list[int] = []
         result = run_cmd(
             [
                 "docker",
                 "exec",
                 SCANNER_CONTAINERS["osv"],
-                "sh",
-                "-c",
-                " ".join(
-                    [
-                        "/osv-scanner",
-                        *osv_db_args(self.databases_frozen),
-                        f"--format json --recursive /scan/{repo_name} 2>/dev/null",
-                    ]
-                ),
+                "/osv-scanner",
+                *osv_db_args(self.databases_frozen),
+                "--format",
+                "json",
+                "--recursive",
+                f"/scan/{repo_name}",
             ],
             f"osv-{repo_name}",
             timeout=300,
+            discard_stderr=True,
+            log_output_on_error=False,
             status_out=status,
         )
         self._record_osv_outcome(status, result[1])

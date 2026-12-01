@@ -54,6 +54,7 @@ def main():
     repo.mkdir()
     report.mkdir()
     (repo / "app.py").write_text("def double(value):\n    return value * 2\n")
+    (repo / "app.js").write_text("export const double = value => value * 2;\n")
     executor = BrokerExecutor()
     try:
         (report / "trivy_images").mkdir(mode=0o777)

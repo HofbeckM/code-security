@@ -112,10 +112,11 @@ def test_native_trivy_writes_report_without_docker(native_env):
 
 
 def test_native_osv_returns_stdout_only(native_env):
-    report_dir, _bin, _log = native_env
+    report_dir, _bin, log = native_env
     report = scanners.run_osv(make_repo(), report_dir)
     assert report is not None
     assert json.loads(report.read_text(encoding="utf-8")) == {"results": []}
+    assert "--no-ignore" in "\n".join(_logged(log))
 
 
 def test_native_gitleaks_writes_report(native_env):
@@ -137,6 +138,28 @@ def test_native_dependency_check_renames_report(native_env, monkeypatch):
     # The API key must not appear in the command line.
     assert "synthetic-nvd-key" not in "\n".join(_logged(log))
     assert "--propertyfile" in "\n".join(_logged(log))
+
+
+@pytest.mark.parametrize(
+    ("program", "runner", "folder"),
+    [
+        ("trivy", scanners.run_trivy, "trivy"),
+        ("gitleaks", scanners.run_gitleaks, "gitleaks"),
+        ("dependency-check", scanners.run_dependency_check, "dependency_check"),
+    ],
+)
+def test_native_scanner_error_discards_even_a_valid_partial_report(
+    native_env, program, runner, folder
+):
+    report_dir, bin_dir, _log = native_env
+    binary = bin_dir / program
+    binary.write_text(
+        binary.read_text(encoding="utf-8").replace("exit 0\n", "exit 2\n"),
+        encoding="utf-8",
+    )
+
+    assert runner(make_repo(), report_dir) is None
+    assert not list((report_dir / folder).glob("*.json"))
 
 
 def test_native_sonarqube_uses_project_base_dir(native_env):

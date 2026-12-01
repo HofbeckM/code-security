@@ -173,7 +173,7 @@ max-attributes = 12
 max-line-length = 88
 
 [tool.coverage.run]
-source = ["src", "scripts", "utils"]
+source = ["scripts", "utils"]
 omit = [
     "*/tests/*",
     "*/__pycache__/*",

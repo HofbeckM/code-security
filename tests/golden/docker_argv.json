@@ -17,7 +17,6 @@
         "trivy_scanner",
         "trivy",
         "fs",
-        "--insecure",
         "--severity",
         "CRITICAL,HIGH,MEDIUM",
         "--format",
@@ -64,7 +63,6 @@
         "trivy_scanner",
         "trivy",
         "image",
-        "--insecure",
         "--image-src",
         "remote,docker",
         "--scanners",
@@ -167,6 +165,8 @@
         "--report-path",
         "/reports/demo/gitleaks/gitleaks-T0.json",
         "--no-git",
+        "--exit-code",
+        "0",
         "--redact"
       ],
       300

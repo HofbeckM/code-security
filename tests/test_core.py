@@ -154,6 +154,18 @@ def test_quality_gate():
     assert quality_gate.summary(result) == "Quality gate strict FAILED: high 2 > 1"
 
 
+@pytest.mark.parametrize(
+    "defaults, expected", [("default: []", []), ("{}", ["faraday"])]
+)
+def test_empty_tracker_default_disables_sync(tmp_path, defaults, expected):
+    path = tmp_path / "repositories.yaml"
+    path.write_text(
+        f"trackers: {{{defaults}}}\n" if defaults != "{}" else "trackers: {}\n"
+    )
+    config = ConfigManager(path)
+    assert config.trackers_for(RepositoryConfig(key="self", name="self")) == expected
+
+
 CONFIG = """\
 global:
   scanners: [trivy, gitleaks]

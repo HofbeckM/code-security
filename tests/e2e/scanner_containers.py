@@ -28,8 +28,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 OSV_IMAGE = (
-    "ghcr.io/google/osv-scanner:v2.2.2"
-    "@sha256:fd62daecbaaed24442031574540e8af6dbaf0ab0a3e28c626bec0dd235a28346"
+    "ghcr.io/google/osv-scanner:v2.7.1"
+    "@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde"
 )
 
 

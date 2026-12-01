@@ -221,6 +221,11 @@ def stage_source(
     An existing link or a copy made by an earlier run is replaced; any other
     directory is never touched.
     """
+    source = source.resolve()
+    target = repos_dir.resolve() / project
+    if source.is_relative_to(target):
+        logger.error("Source %s is inside the staging destination %s", source, target)
+        return False
     repos_dir.mkdir(parents=True, exist_ok=True)
     target = repos_dir / project
     marker = repos_dir / f"{STAGED_MARKER_PREFIX}{project}"
@@ -232,12 +237,21 @@ def stage_source(
             return False
         shutil.rmtree(target)
     marker.unlink(missing_ok=True)
-    source = source.resolve()
+    ignore_configs = _config_filter(source) if sanitize else None
+    excluded = repos_dir.resolve() if source != repos_dir.resolve() else target
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        hits = ignore_configs(directory, names) if ignore_configs else set()
+        # A self-scan stages the checkout under its own repos/ directory.
+        # Never copy that directory back into itself (or include other clones).
+        hits.update(name for name in names if Path(directory) / name == excluded)
+        return hits
+
     shutil.copytree(
         source,
         target,
         symlinks=True,
-        ignore=_config_filter(source) if sanitize else None,
+        ignore=ignore,
     )
     _make_readable(target)
     marker.touch()

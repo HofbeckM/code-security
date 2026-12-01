@@ -34,6 +34,24 @@ mise-install: ## Installs the tool versions pinned in .mise.toml (Python, Node)
 	mise trust
 	mise install
 
+.PHONY: versions versions-check versions-import check
+versions: ## Renders explicit image/action/tool pins from config/versions.yaml
+	$(PYTHON) -m scripts.versions
+	$(PYTHON) -m scripts.dependency_updates --update-lock
+	$(PYTHON) -m scripts.dependency_updates
+
+versions-check: ## Checks central versions and generated update-tool configuration
+	$(PYTHON) -m scripts.versions --check
+	$(PYTHON) -m scripts.dependency_updates --check
+
+versions-import: ## Imports reviewed Dependabot FROM pins: make versions-import FILE=path/Dockerfile
+	@test -n "$(FILE)" || { echo "FILE=path/Dockerfile is required"; exit 1; }
+	$(PYTHON) -m scripts.versions --import-file "$(FILE)"
+	$(PYTHON) -m scripts.dependency_updates --update-lock
+	$(PYTHON) -m scripts.dependency_updates
+
+check: versions-check lint test ## Runs version, lint and unit/integration checks
+
 # =============================================================================
 # Docker Commands - Environments (base + overlay, see docker-compose.*.yml)
 # =============================================================================
@@ -186,8 +204,8 @@ format: ## Formats code with Black
 	$(PYTHON) -m black scripts utils scanners
 
 lint: ## Runs linting (ruff + pylint)
-	$(PYTHON) -m ruff check scripts/ utils/ scanners/
-	PYTHONPATH=. $(PYTHON) -m pylint scripts/ utils/ scanners/
+	$(PYTHON) -m ruff check scripts/ utils/ tests/ scanners/
+	PYTHONPATH=. $(PYTHON) -m pylint scripts/ utils/ tests/ scanners/zap/scripts/
 
 deps-config: ## Generates renovate.json / .github/dependabot.yml from config/dependency-updates.yaml
 	$(PYTHON) -m scripts.dependency_updates

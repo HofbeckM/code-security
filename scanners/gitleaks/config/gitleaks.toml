@@ -15,10 +15,10 @@ description = "Global exceptions for known false positives"
 
 # Ignore file paths
 paths = [
-    '''(^|/)\.env$''',
+    # Real .env and .env.local files must be scanned: accidentally committed
+    # credentials in them are findings, not documentation placeholders.
     '''(^|/)\.env\.example$''',
     '''(^|/)\.env\.template$''',
-    '''(^|/)\.env\.local$''',
     '''(^|/)test[s]?/''',
     '''(^|/)mock[s]?/''',
     '''(^|/)fixture[s]?/''',

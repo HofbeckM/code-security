@@ -417,7 +417,9 @@ class ConfigManager:
             return cls(**{k: v for k, v in (data or {}).items() if k in known})
 
         self._trackers = TrackerConfig(
-            default=list(raw.get("default") or ["faraday"]),
+            default=list(
+                raw.get("default") if raw.get("default") is not None else ["faraday"]
+            ),
             github=settings(GitHubIssuesSettings, raw.get("github")),
             defectdojo=settings(DefectDojoSettings, raw.get("defectdojo")),
         )

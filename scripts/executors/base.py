@@ -119,7 +119,6 @@ def trivy_fs_args(
         "trivy",
         "fs",
         *trivy_db_args(frozen),
-        "--insecure",
         *trivy_report_args(severity, output),
         "--skip-java-db-update",
         *trivy_quiet_args(),
@@ -140,6 +139,10 @@ def gitleaks_args(source: str, report_path: str) -> list[str]:
         "--report-path",
         report_path,
         "--no-git",
+        # Findings are evaluated by our quality gate; nonzero exit codes
+        # must represent a scanner failure, even if a report was written.
+        "--exit-code",
+        "0",
         # Secrets never end up in the report (and thus in tickets/AI).
         "--redact",
     ]

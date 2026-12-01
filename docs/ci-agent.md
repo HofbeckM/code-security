@@ -20,8 +20,8 @@ pipeline run with the testcenter, using the scanners as **local programs**
 
 Image contents (all pinned by version and SHA256 or SHA512 in `agent/Dockerfile`, checked while building;
 base image by digest): Azure Pipelines agent, Trivy, OSV-Scanner, Gitleaks, OWASP
-Dependency-Check, sonar-scanner, SonarScanner for .NET (`dotnet-sonarscanner`), .NET SDK 10 (LTS),
-JDK 21, Node.js LTS, Python 3.12. Packages from the Ubuntu archive (git, Python, ...) are
+Dependency-Check, sonar-scanner, SonarScanner for .NET (`dotnet-sonarscanner`), .NET SDK 11,
+JDK 25 LTS, Node.js 26 LTS, Python from Ubuntu 26.04 LTS. Packages from the Ubuntu archive (git, Python, ...) are
 verified by apt; their versions are those of the pinned base image's archive. The image is
 for `linux/amd64`; its size is checked below 4 GB.
 
@@ -188,7 +188,7 @@ The agent has no tracker write credentials. A pull request run never writes to a
 
 ## Updating
 
-Change the `*_VERSION` and `*_SHA256` (`*_SHA512` for the .NET SDK) build arguments of `agent/Dockerfile` together (the
+Change the version/checksum pairs in `config/versions.yaml` together and run `make versions` to render `agent/Dockerfile` (the
 vendor's release page lists the checksum); a wrong checksum fails the build. Then record the
 pair with `python -m scripts.dependency_updates --update-lock` (appends a line to
 `agent/versions.lock`; never edit an existing line). The lint job fails for a version that

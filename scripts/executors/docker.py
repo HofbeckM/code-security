@@ -113,7 +113,6 @@ class DockerExecutor(Executor):
                 "trivy",
                 "image",
                 *trivy_db_args(self.databases_frozen),
-                "--insecure",
                 # First the registry (current state of the tag), then the local
                 # Docker daemon (e.g. locally built or already pulled images).
                 "--image-src",

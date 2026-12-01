@@ -15,7 +15,6 @@
   "enabledManagers": [
     "custom.regex",
     "docker-compose",
-    "dockerfile",
     "github-actions"
   ],
   "github-actions": {
@@ -46,7 +45,7 @@
         "/^tests/e2e/test_templates_lint\\.py$/"
       ],
       "matchStrings": [
-        "\"(?<depName>[\\w./-]+)\"\\s*\"@(?<currentDigest>sha256:[a-f0-9]{64})\""
+        "\"(?<depName>[\\w./-]+):(?<currentValue>[\\w.-]+)\"\\s*\"@(?<currentDigest>sha256:[a-f0-9]{64})\""
       ],
       "datasourceTemplate": "docker"
     },
@@ -210,7 +209,7 @@
         "/^agent/Dockerfile$/"
       ],
       "datasourceTemplate": "github-releases",
-      "depNameTemplate": "adoptium/temurin21-binaries",
+      "depNameTemplate": "adoptium/temurin25-binaries",
       "depTypeTemplate": "agent-tool",
       "autoReplaceStringTemplate": "ARG JDK_VERSION={{{replace '[+]' '_' newValue}}}\nARG JDK_RELEASE=jdk-{{{replace '[+]' '%2B' newValue}}}",
       "matchStrings": [
@@ -255,7 +254,7 @@
       "matchDepNames": [
         "dotnet-sdk"
       ],
-      "allowedVersions": "<11"
+      "allowedVersions": "<12"
     },
     {
       "matchManagers": [
@@ -264,20 +263,7 @@
       "matchDepNames": [
         "node"
       ],
-      "allowedVersions": "<25"
-    },
-    {
-      "description": [
-        "docker-from is updated by Dependabot"
-      ],
-      "matchManagers": [
-        "dockerfile"
-      ],
-      "matchFileNames": [
-        "deployment/*/Dockerfile",
-        "scanners/*/Dockerfile"
-      ],
-      "enabled": false
+      "allowedVersions": "<27"
     },
     {
       "description": [

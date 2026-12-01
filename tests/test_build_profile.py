@@ -701,17 +701,17 @@ def test_central_configuration_with_a_broken_profile_is_an_error(tmp_path):
 
 
 # ==========================================================================
-# Image A: .NET 10 LTS SDK and the synthetic net9.0 sample
+# Image A: current .NET SDK and the synthetic net9.0 sample
 # ==========================================================================
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_agent_image_pins_the_dotnet_10_sdk_with_a_checksum():
+def test_agent_image_pins_the_current_dotnet_sdk_with_a_checksum():
     text = (ROOT / "agent" / "Dockerfile").read_text(encoding="utf-8")
     version = re.search(r"^ARG DOTNET_SDK_VERSION=(\S+)$", text, re.MULTILINE)
     checksum = re.search(r"^ARG DOTNET_SDK_SHA512=([0-9a-f]{128})$", text, re.MULTILINE)
-    assert version and version.group(1).startswith("10.0.")
+    assert version and version.group(1).startswith("11.0.")
     assert checksum
     assert "fetch-verified" in text and "${DOTNET_SDK_SHA512}" in text
 

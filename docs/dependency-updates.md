@@ -6,7 +6,7 @@ dependencies: `config/dependency-updates.yaml`. The tool configurations are
 
 | `tool` | Generated | Who updates what |
 |---|---|---|
-| `both` (default) | `renovate.json` and `.github/dependabot.yml` | Dependabot: uv, `FROM` lines in `deployment/*` and `scanners/*`, GitHub Actions. Renovate: Compose image tags and digests (including `tests/e2e/`), `agent/Dockerfile` |
+| `both` (default) | `renovate.json` and `.github/dependabot.yml` | Dependabot: uv, `FROM` lines in `deployment/*`, `scanners/*` and `agent/`, GitHub Actions. Renovate: Compose image tags and digests (including `tests/e2e/`), agent binary downloads |
 | `renovate` | `renovate.json` | Renovate updates everything |
 | `dependabot` | `.github/dependabot.yml` | Dependabot updates what it supports; the generator lists the rest as **not updated automatically** |
 | `none` | neither (existing files are removed) | no automation |
@@ -24,8 +24,8 @@ fails the build. A repository that does not want the check removes that one step
 
 Every area in the control file has exactly one owner. With `both`, Renovate
 enables only the managers of its own areas and disables the shared `dockerfile`
-manager for the paths Dependabot owns (`deployment/*`, `scanners/*`). Third-party
-images referenced directly in the Compose files and the pins in `agent/Dockerfile`
+manager for the paths Dependabot owns (`deployment/*`, `scanners/*`, `agent/`). Third-party
+images referenced directly in the Compose files and the binary downloads in `agent/Dockerfile`
 are covered by Renovate alone; with `dependabot` they are reported as
 not updated automatically.
 
@@ -107,3 +107,12 @@ docker run --rm -v "$PWD:/repo:ro" -w /repo --entrypoint renovate \
 
 Without a GitHub token a dry run extracts the GitHub-sourced tool versions but
 skips their lookup (`github-token-required`).
+
+## Central pin inventory
+
+`config/versions.yaml` is the reviewed inventory of concrete image pins, tool
+checksums, action commits and local toolchain versions. See
+[config/README.md](../config/README.md) for rendering and importing a reviewed
+Dependabot Dockerfile change. Dockerfiles keep explicit tag-and-digest FROM
+lines; the agent base is now covered by Dependabot too. A stale central
+inventory deliberately fails CI until the maintainer imports the reviewed pin.

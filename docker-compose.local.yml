@@ -23,7 +23,7 @@ services:
   sonarqube:
     restart: unless-stopped
     ports:
-      - "${SONARQUBE_PORT:-9001}:9000"
+      - "${LOCAL_BIND_ADDRESS:-127.0.0.1}:${SONARQUBE_PORT:-9001}:9000"
 
   valkey:
     restart: unless-stopped
@@ -31,9 +31,12 @@ services:
   faraday:
     restart: unless-stopped
     ports:
-      - "${FARADAY_PORT:-5985}:5985"
+      - "${LOCAL_BIND_ADDRESS:-127.0.0.1}:${FARADAY_PORT:-5985}:5985"
 
   faraday-worker:
+    restart: unless-stopped
+
+  faraday-beat:
     restart: unless-stopped
 
   trivy:
@@ -51,17 +54,17 @@ services:
   zap:
     restart: unless-stopped
     ports:
-      - "${ZAP_PORT:-8090}:8080"
+      - "${LOCAL_BIND_ADDRESS:-127.0.0.1}:${ZAP_PORT:-8090}:8080"
 
   registry:
     restart: unless-stopped
     ports:
-      - "${REGISTRY_PORT:-5000}:5000"
+      - "${LOCAL_BIND_ADDRESS:-127.0.0.1}:${REGISTRY_PORT:-5000}:5000"
 
   reports-server:
     restart: unless-stopped
     ports:
-      - "8088:80"
+      - "${LOCAL_BIND_ADDRESS:-127.0.0.1}:${REPORTS_PORT:-8088}:80"
 
   arq-worker:
     restart: unless-stopped

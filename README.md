@@ -1,5 +1,8 @@
 # CodeAnalytics
 
+[Configuration](config/README.md) · [Architecture](docs/architecture.md) · [Upgrade guide](docs/upgrading.md) · [Known limitations](docs/known-limitations.md)
+
+
 Self-hosted security scanning for Git repositories with ticket management and
 an MCP server for AI-assisted triage.
 
@@ -81,7 +84,7 @@ The core always runs; everything else is a Docker Compose profile.
 | `valkey` | core | queue for the worker, cache/broker for Faraday |
 | `trivy`, `osv-scanner`, `gitleaks` | core | scanner containers (idle until `docker exec`) |
 | `arq-worker` | core | runs scans (cron + queue); has Python, Node and the Docker CLI |
-| `faraday`, `faraday-db`, `faraday-worker` | `faraday` | Faraday ticket tracker |
+| `faraday`, `faraday-db`, `faraday-worker`, `faraday-beat` | `faraday` | Faraday ticket tracker and periodic maintenance scheduler |
 | `sonarqube`, `db` | `sonarqube` | SonarQube server for SAST |
 | `dependency-check` | `dependency-check` | OWASP Dependency-Check (NVD) |
 | `zap` | `zap` | OWASP ZAP daemon for DAST |

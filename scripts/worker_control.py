@@ -2,7 +2,7 @@
 Control channel between the MCP server and the ARQ worker (via Redis).
 
 The MCP server deliberately runs without the Docker socket and without root.
-Everything that needs these privileges is handled by the worker:
+The worker also has no Docker socket; it requests scoped status from the broker:
   - STATUS_KEY:  the worker publishes the container state every minute
   - RESTART_KEY: MCP requests a worker restart (e.g. new cron schedules)
   - job "delete_repository_data": delete clone/report directories
@@ -16,6 +16,7 @@ STATUS_TTL_SECONDS = 300
 
 # Optional containers (Compose profiles) show up as "not found" when disabled.
 MONITORED_CONTAINERS = (
+    "docker_broker",
     "arq_worker",
     "valkey",
     "trivy_scanner",
@@ -26,6 +27,7 @@ MONITORED_CONTAINERS = (
     "sonarqube",
     "faraday_server",
     "faraday_worker",
+    "faraday_beat",
     "mcp_server",
 )
 

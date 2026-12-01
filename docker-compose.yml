@@ -255,19 +255,17 @@ services:
       dockerfile: Dockerfile
     image: ${IMAGE_PREFIX:-codeanalytics}/trivy-scanner:${IMAGE_TAG:-latest}
     container_name: trivy_scanner
-    # Unprivileged (SCANNER_UID/SCANNER_GID, see docs/hardening.md). The
-    # socket group lets the user reach the Docker daemon for image scans.
+    # Local images arrive as archives. No host socket or Docker group.
     user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"
-    group_add:
-      - "${DOCKER_GID:-999}"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     environment:
       TRIVY_SEVERITY: ${TRIVY_SEVERITY:-CRITICAL,HIGH,MEDIUM}
     volumes:
       - ./reports:/reports
       - ./repos:/scan:ro
       - trivy_cache_scanner:/cache/trivy
-      # Accepted risk (R14, docs/hardening.md): the socket is the full Docker API.
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - docker_broker_images:/broker-images:ro
       # Credentials for private registries (dhi.io, registry.example.com)
       # during image scans - config.json is gitignored, see deployment/trivy/README.md
       - ./deployment/trivy/docker:/scanner/.docker:ro
@@ -426,16 +424,72 @@ services:
   # (scripts/arq_worker.py, configured via config/repositories.yaml)
   # ============================================================================
 
+  # Semantic Unix broker, not a Docker API proxy. Only this service has the
+  # daemon socket; application callers cannot supply Docker arguments/mounts.
+  docker-broker:
+    build:
+      context: .
+      dockerfile: ./deployment/pipeline/Dockerfile
+    image: ${IMAGE_PREFIX:-codeanalytics}/arq-worker:${IMAGE_TAG:-latest}
+    container_name: docker_broker
+    user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"
+    group_add: ["${DOCKER_GID:-999}"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: ${DOCKER_BROKER_MEMORY_LIMIT:-512m}
+    cpus: ${DOCKER_BROKER_CPUS:-1}
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      DOCKER_BROKER_PROJECT: ${COMPOSE_PROJECT_NAME}
+      DOCKER_BROKER_WORK_VOLUME: ${COMPOSE_PROJECT_NAME}_docker_broker_work
+      NETWORK_NAME: ${NETWORK_NAME:-devsecops-net}
+      SONAR_HOST_URL: ${SONAR_HOST_URL:-http://sonarqube:9000}
+      SONAR_SCANNER_IMAGE: ${SONAR_SCANNER_IMAGE:-}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - docker_broker_socket:/run/docker-broker
+      - docker_broker_work:/var/lib/docker-broker
+      - docker_broker_images:/var/lib/docker-broker-images
+      - ./repos:/workspace/repos:ro
+      - ./reports:/workspace/reports:ro
+      - ./config/docker-broker.yaml:/workspace/config/docker-broker.yaml:ro
+    networks: [devsecops-net]
+    command: ["python", "-m", "scripts.docker_broker"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from scripts.docker_broker.client import request; assert request('health')['ok']"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   arq-worker:
     build:
       context: .
       dockerfile: ./deployment/pipeline/Dockerfile
     image: ${IMAGE_PREFIX:-codeanalytics}/arq-worker:${IMAGE_TAG:-latest}
     container_name: arq_worker
+    user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    mem_limit: ${ARQ_WORKER_MEMORY_LIMIT:-1g}
+    cpus: ${ARQ_WORKER_CPUS:-2}
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+      - /home/worker:size=256m,uid=${SCANNER_UID:-1000},gid=${SCANNER_GID:-1000},mode=700
     depends_on:
       valkey:
         condition: service_healthy
+      docker-broker:
+        condition: service_healthy
     environment:
+      SCAN_EXECUTOR: broker
+      PYTHONDONTWRITEBYTECODE: "1"
+      HOME: /home/worker
       ARQ_REDIS_URL: ${ARQ_REDIS_URL:-redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is not set - see .env.example}@valkey:6379/1}
       ARQ_MAX_JOBS: ${ARQ_MAX_JOBS:-3}
       # 1800s cuts off a complete repo run midway, see the
@@ -467,12 +521,14 @@ services:
       SCAN_WORKDIR: /repos
       HOST_PROJECT_ROOT: ${HOST_PROJECT_ROOT:-}
     volumes:
-      - ./:/workspace
+      # Code is immutable image content; only application data stays writable.
+      - ./repos:/workspace/repos
+      - ./reports:/workspace/reports
+      - ./data:/workspace/data
       - ./reports:/reports
       - ./config:/workspace/config:ro
       - ./repos:/repos
-      # Accepted risk (R14, docs/hardening.md): the socket is the full Docker API.
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - docker_broker_socket:/run/docker-broker:ro
     networks:
       - devsecops-net
     working_dir: /workspace
@@ -701,6 +757,13 @@ networks:
 # ==============================================================================
 
 volumes:
+  docker_broker_socket:
+    driver: local
+  docker_broker_images:
+    driver: local
+  docker_broker_work:
+    name: ${COMPOSE_PROJECT_NAME}_docker_broker_work
+    driver: local
   # SonarQube
   sonarqube_data:
     driver: local

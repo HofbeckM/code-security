@@ -77,6 +77,9 @@ services:
     restart: always
     mem_limit: ${ARQ_WORKER_MEMORY_LIMIT:-1g}
 
+  docker-broker:
+    restart: always
+
   # Builds and scans of a pipeline run (dotnet, node, scanners) need room.
   ci-agent:
     restart: always

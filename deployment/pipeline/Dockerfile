@@ -66,6 +66,7 @@ RUN update-ca-certificates \
         curl \
         git \
         jq \
+        libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker

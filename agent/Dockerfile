@@ -135,7 +135,7 @@ LABEL description="CI agent: Azure Pipelines agent with native scanners and SDKs
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl git jq unzip xz-utils zip \
-        libicu-dev libkrb5-3 libssl3t64 zlib1g \
+        libatomic1 libicu-dev libkrb5-3 libssl3t64 zlib1g \
         python3 python3-venv \
     && rm -rf /var/lib/apt/lists/*
 

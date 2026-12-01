@@ -294,7 +294,7 @@ class Backend(DockerExecutor):
                 "--pids-limit",
                 str(self.policy.sonar_pids),
                 "--tmpfs",
-                "/tmp:rw,nosuid,size=512m,mode=1777",
+                "/tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777",
                 "--mount",
                 (
                     f"type=volume,source={self.volume},target=/usr/src,readonly,"
@@ -316,6 +316,10 @@ class Backend(DockerExecutor):
                 f"-Dsonar.projectName={repo_name}",
                 f"-Dsonar.host.url={host_url}",
                 "-Dsonar.working.directory=/tmp/.scannerwork",
+                # Use the immutable image's Java/Node instead of downloading
+                # executable runtimes into the non-executable temporary cache.
+                "-Dsonar.scanner.skipJreProvisioning=true",
+                "-Dsonar.scanner.skipNodeProvisioning=true",
                 "-Dsonar.sources=.",
                 "-Dsonar.tests=",
             ]

@@ -56,7 +56,8 @@ def valid_url(value):
         return (
             parsed.scheme in {"http", "https"}
             and bool(parsed.hostname)
-            and not parsed.username
+            and parsed.username is None
+            and parsed.password is None
         )
     except ValueError:
         return False

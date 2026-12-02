@@ -298,12 +298,12 @@ class Backend(DockerExecutor):
                 "--mount",
                 (
                     f"type=volume,source={self.volume},target=/usr/src,readonly,"
-                    f"volume-subpath={folder.name}/source"
+                    f"volume-subpath={folder.name}/source,volume-nocopy"
                 ),
                 "--mount",
                 (
                     f"type=volume,source={self.volume},target=/tmp/.scannerwork,"
-                    f"volume-subpath={folder.name}/work"
+                    f"volume-subpath={folder.name}/work,volume-nocopy"
                 ),
                 "-e",
                 "SONAR_TOKEN",

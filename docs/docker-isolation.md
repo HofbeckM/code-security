@@ -29,7 +29,9 @@ race a checked path into a privileged host bind: Sonar only mounts broker-owned
 named-volume subdirectories, never the worker's mutable host paths.
 
 Sonar source is read-only; only its own work subdirectory is writable. The
-broker reads `report-task.txt` without following links and returns it for the
+mounts disable image-to-volume copying so Docker preserves the broker-created
+subdirectories and their configured UID/GID ownership. The broker reads
+`report-task.txt` without following links and returns it for the
 existing own-analysis verification/export. Timed-out Sonar containers and
 temporary snapshots/archives are removed. Trivy does not mount the private
 Sonar work volume.

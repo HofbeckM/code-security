@@ -299,7 +299,9 @@ def test_sonar_only_mounts_private_volume_subpaths_and_fixed_image(
     argv, options = calls[0]
     assert "-v" not in argv and "--privileged" not in argv
     assert all(
-        "type=volume," in argv[i + 1] and "volume-subpath=" in argv[i + 1]
+        "type=volume," in argv[i + 1]
+        and "volume-subpath=" in argv[i + 1]
+        and "volume-nocopy" in argv[i + 1].split(",")
         for i, arg in enumerate(argv)
         if arg == "--mount"
     )

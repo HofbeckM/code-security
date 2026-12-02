@@ -202,10 +202,15 @@ Trivy does not enter a link given as its root and would report no finding at all
 "all fixed". A scanner that reads no package at all (Trivy report without any result, OSV exit
 code 128) although the source holds manifests (`requirements*.txt`, lock files, `go.mod`,
 `pom.xml`) does not count as complete: the scan fails, no ticket of that scanner is closed, and
-the warning appears in the log and in the summary. OSV also leaves out files that a `.gitignore`
-of the checkout or of any folder above `repos/` ignores; a Testcenter checkout that ignores
-`repos/` therefore needs the native executor to run from an installation outside such a folder
-(the agent image has none), otherwise the OSV scan fails with the message above.
+the warning appears in the log and in the summary. The native OSV executor uses
+`--no-ignore` so that a `.gitignore` above the staging directory cannot hide the
+entire checkout. This also includes files ignored by the scanned repository.
+
+A self-scan may use the installation itself as `--source`: its `repos/` directory
+is excluded from the copy to prevent recursive staging and scanning other cloned
+projects. A source inside the destination is rejected before deleting anything.
+For standalone scans without a ticket server, set `trackers.default: []` in the
+central configuration; the run still evaluates the gate and writes SARIF.
 
 Only manifests that list at least one dependency count: an empty `requirements.txt`, a lock
 file without packages or a `go.mod` without `require` is not expected to yield a package and

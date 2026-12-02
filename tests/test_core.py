@@ -5,6 +5,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 import scripts
 from scripts import git_providers, quality_gate
@@ -152,6 +153,49 @@ def test_quality_gate():
     assert not result["passed"]
     assert result["violations"] == {"high": {"open": 2, "max": 1}}
     assert quality_gate.summary(result) == "Quality gate strict FAILED: high 2 > 1"
+
+
+@pytest.mark.parametrize(
+    "defaults, expected", [("default: []", []), ("{}", ["faraday"])]
+)
+def test_empty_tracker_default_disables_sync(tmp_path, defaults, expected):
+    path = tmp_path / "repositories.yaml"
+    path.write_text(
+        f"trackers: {{{defaults}}}\n" if defaults != "{}" else "trackers: {}\n"
+    )
+    config = ConfigManager(path)
+    assert config.trackers_for(RepositoryConfig(key="self", name="self")) == expected
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["../outside", "/tmp/outside", "a/b", "a\\b", "bad;command", "safe\n", "", 42],
+)
+def test_central_config_rejects_unsafe_repository_directories(tmp_path, name):
+    path = tmp_path / "repositories.yaml"
+    path.write_text(yaml.safe_dump({"repositories": {"demo": {"name": name}}}))
+    with pytest.raises(ValueError, match="Invalid repository name"):
+        ConfigManager(path)
+
+
+def test_central_config_rejects_shared_repository_directories(tmp_path):
+    path = tmp_path / "repositories.yaml"
+    path.write_text("repositories:\n  first: {name: Demo}\n  second: {name: demo}\n")
+    with pytest.raises(ValueError, match="Duplicate repository directory"):
+        ConfigManager(path)
+
+
+def test_reload_removes_deleted_repositories_and_gates(tmp_path):
+    path = tmp_path / "repositories.yaml"
+    path.write_text("repositories: {demo: {}}\nquality_gates: {old: {high_max: 9}}\n")
+    config = ConfigManager(path)
+    path.write_text("repositories: {}\nquality_gates: {}\n")
+    config.reload()
+    assert not config.repositories
+    assert "old" not in config.quality_gates
+    path.unlink()
+    config.reload()
+    assert not config.repositories
 
 
 CONFIG = """\

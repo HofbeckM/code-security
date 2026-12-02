@@ -119,12 +119,32 @@ def trivy_fs_args(
         "trivy",
         "fs",
         *trivy_db_args(frozen),
-        "--insecure",
         *trivy_report_args(severity, output),
         "--skip-java-db-update",
         *trivy_quiet_args(),
         *[arg for folder in TRIVY_SKIP_DIRS for arg in ("--skip-dirs", folder)],
         target,
+    ]
+
+
+def trivy_image_args(repo_name, image, index, severity, timeout, frozen, archive=None):
+    """Image scan options shared by direct Docker and the archive broker."""
+    source = ["--input", archive] if archive else ["--image-src", "remote,docker"]
+    return [
+        "trivy",
+        "image",
+        *trivy_db_args(frozen),
+        *source,
+        "--scanners",
+        "vuln",
+        *trivy_report_args(
+            severity, f"/reports/{repo_name}/{TRIVY_IMAGE_SUBDIR}/image-{index}.json"
+        ),
+        "--skip-java-db-update",
+        *trivy_quiet_args(),
+        "--timeout",
+        f"{max(timeout - 30, 60)}s",
+        *([] if archive else [image]),
     ]
 
 
@@ -140,6 +160,10 @@ def gitleaks_args(source: str, report_path: str) -> list[str]:
         "--report-path",
         report_path,
         "--no-git",
+        # Findings are evaluated by our quality gate; nonzero exit codes
+        # must represent a scanner failure, even if a report was written.
+        "--exit-code",
+        "0",
         # Secrets never end up in the report (and thus in tickets/AI).
         "--redact",
     ]

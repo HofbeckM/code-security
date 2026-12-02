@@ -136,6 +136,9 @@ class NativeExecutor(Executor):
                 "--format",
                 "json",
                 "--recursive",
+                # The installation's .gitignore commonly excludes repos/.
+                # That parent must not hide the complete staged checkout.
+                "--no-ignore",
                 str(repo_path),
             ],
             f"osv-{repo_name}",

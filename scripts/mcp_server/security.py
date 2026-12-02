@@ -210,7 +210,17 @@ class SecurityMiddleware:
         for message in self._rpc_calls(body):
             entry: dict = {"rpc": message.get("method")}
             if entry["rpc"] == "tools/call":
-                params = message.get("params") or {}
+                params = message.get("params")
+                if not isinstance(params, dict):
+                    record["calls"] = [entry]
+                    return 400, {
+                        "jsonrpc": "2.0",
+                        "id": message.get("id"),
+                        "error": {
+                            "code": -32602,
+                            "message": "Tool parameters must be an object",
+                        },
+                    }
                 tool = str(params.get("name"))
                 args = params.get("arguments") or {}
                 entry["tool"] = tool

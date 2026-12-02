@@ -54,10 +54,10 @@ areas:
     owner: dependabot
     dependabot:
       ecosystem: docker
-      directories: [/deployment/*, /scanners/*]
+      directories: [/deployment/*, /scanners/*, /agent]
     renovate:
       manager: dockerfile
-      directories: [deployment/*, scanners/*]
+      directories: [deployment/*, scanners/*, agent]
 
   - id: github-actions
     description: Actions used by the workflows
@@ -86,13 +86,6 @@ areas:
     renovate:
       manager: docker-compose
 
-  - id: agent-base-image
-    description: Base image digest of the CI agent image
-    owner: renovate
-    renovate:
-      manager: dockerfile
-      file: agent/Dockerfile
-
   # Image references with a digest that sit in code, not in a Dockerfile or a
   # Compose file, so no built-in manager sees them. `pattern` is a Renovate
   # regex with the groups depName, currentValue (the tag, optional) and
@@ -107,7 +100,7 @@ areas:
         - file: tests/e2e/scanner_containers.py
           pattern: '"(?<depName>[\w./-]+):(?<currentValue>[\w.-]+)"\s*"@(?<currentDigest>sha256:[a-f0-9]{64})"'
         - file: tests/e2e/test_templates_lint.py
-          pattern: '"(?<depName>[\w./-]+)"\s*"@(?<currentDigest>sha256:[a-f0-9]{64})"'
+          pattern: '"(?<depName>[\w./-]+):(?<currentValue>[\w.-]+)"\s*"@(?<currentDigest>sha256:[a-f0-9]{64})"'
         - file: scripts/executors/docker.py
           pattern: '"(?<depName>[\w./-]+):(?<currentValue>[\w.-]+)"\s*"@(?<currentDigest>sha256:[a-f0-9]{64})"'
         - file: tests/dotnet_smoke.sh
@@ -164,7 +157,7 @@ areas:
           datasource: dotnet-version
           package: dotnet-sdk
           # Stay on the LTS line this image is built on.
-          allowed_versions: "<11"
+          allowed_versions: "<12"
         # The JDK version appears twice: as "21.0.13.1_2" in the file name and
         # as "jdk-21.0.13.1%2B2" in the release path. `release_arg` names the
         # second ARG, which is rewritten together with the first one.
@@ -172,7 +165,7 @@ areas:
           release_arg: JDK_RELEASE
           checksum: JDK_SHA256
           datasource: github-releases
-          package: adoptium/temurin21-binaries
+          package: adoptium/temurin25-binaries
           extract_version: "^jdk-(?<version>.+)$"
           versioning: 'regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(\.(?<build>\d+))?[_+](?<revision>\d+)$'
         - arg: NODE_VERSION
@@ -180,4 +173,4 @@ areas:
           datasource: node-version
           package: node
           # Stay on the LTS line this image is built on.
-          allowed_versions: "<25"
+          allowed_versions: "<27"

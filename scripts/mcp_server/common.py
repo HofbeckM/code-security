@@ -23,8 +23,7 @@ SEVERITY_ORDER = ("critical", "high", "medium", "low", "info", "unclassified")
 _SEVERITY_ALIASES = {"med": "medium", "moderate": "medium", "informational": "info"}
 
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,63}$")
-# repo.name ends up in directory names, Docker paths and an "sh -c" call
-# (the OSV runner) - hence deliberately strict.
+# repo.name ends up in clone/report directory names and Docker paths.
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)(?!.*//)(?!.*@\{)[A-Za-z0-9._/-]{1,200}$")
 

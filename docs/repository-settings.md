@@ -1,0 +1,55 @@
+# Repository and account settings
+
+GitHub controls branch rules, collaborators, security features and account billing
+outside this source tree. This guide is the central index for those settings.
+It does not contain credentials or apply account changes from CI.
+
+## Access and review
+
+The repository is public: anyone can read and fork it. Pull request creation is
+currently limited to collaborators in the repository's General settings.
+Only explicitly authorized collaborators can push to its branches. Publishing a
+commit in a fork does not change this repository. Protect the default branch
+with pull requests, signed commits, a required review and restrictions against
+deletion and force pushes. Keep automatic merging disabled. CODEOWNERS routes
+reviews to the owner; it grants no access and is not an approval by itself.
+
+An owner who authors a pull request cannot approve their own review. Retain the
+review requirement and use another trusted reviewer rather than bypassing it.
+Do not grant write access merely to make a check green.
+
+## Actions and security
+
+- Require approval for all external contributors' workflow runs.
+- Keep the default workflow token read-only and disable workflow-created or
+  workflow-approved pull requests. Individual jobs declare the minimum rights
+  they need, such as uploading CodeQL findings.
+- Allow GitHub-owned actions and only the explicitly used `astral-sh/setup-uv`
+  and Docker build actions. Workflow files pin every external action to a full
+  commit SHA. Enable the account's SHA-only action policy after these workflows
+  are merged, so older default-branch workflows are not broken prematurely.
+- Retain logs and artifacts for seven days. Use standard `ubuntu-latest` runners,
+  finite job timeouts and concurrency cancellation. Releases remain manual.
+- Enable the dependency graph, Dependabot vulnerability/malware alerts, security
+  updates, secret scanning, push protection and private vulnerability reporting.
+  Review findings; do not dismiss a real vulnerability to pass a gate.
+- CodeQL configuration lives in `.github/workflows/codeql.yml`, with Python and
+  Actions analysis. Keep CodeQL default setup disabled to avoid duplicate scans.
+  The workflow skips private repositories so a visibility change requires an
+  explicit cost review. It does not use Copilot or AI scan credits.
+- Leave AI scans, Copilot Autofix and agentic autofix disabled for this setup.
+
+Repository settings: <https://github.com/HofbeckM/code-security/settings>.
+Security results: <https://github.com/HofbeckM/code-security/security>.
+
+## Cost controls
+
+The account's billing budgets were checked on 2026-12-01: Actions, Packages,
+Codespaces, Git LFS and AI credits each had a zero-dollar limit with paid usage
+blocked. Keep those controls in place, avoid larger paid runners and paid
+subscriptions, and review billing after changing visibility or account plans.
+Repository files cannot guarantee future account-wide spending or prevent an
+account owner from changing those controls. Local hosting, electricity and
+third-party services are outside GitHub's budgets.
+
+Account budgets: <https://github.com/settings/billing/budgets>.

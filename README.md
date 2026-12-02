@@ -1,5 +1,8 @@
 # CodeAnalytics
 
+[Configuration](config/README.md) · [Architecture](docs/architecture.md) · [Upgrade guide](docs/upgrading.md) · [Known limitations](docs/known-limitations.md)
+
+
 Self-hosted security scanning for Git repositories with ticket management and
 an MCP server for AI-assisted triage.
 
@@ -80,8 +83,9 @@ The core always runs; everything else is a Docker Compose profile.
 | --- | --- | --- |
 | `valkey` | core | queue for the worker, cache/broker for Faraday |
 | `trivy`, `osv-scanner`, `gitleaks` | core | scanner containers (idle until `docker exec`) |
-| `arq-worker` | core | runs scans (cron + queue); has Python, Node and the Docker CLI |
-| `faraday`, `faraday-db`, `faraday-worker` | `faraday` | Faraday ticket tracker |
+| `arq-worker` | core | unprivileged scan orchestration; private broker RPC, no Docker socket |
+| `docker-broker` | core | finite project-scoped Docker operations and private Sonar snapshots |
+| `faraday`, `faraday-db`, `faraday-worker`, `faraday-beat` | `faraday` | Faraday ticket tracker and periodic maintenance scheduler |
 | `sonarqube`, `db` | `sonarqube` | SonarQube server for SAST |
 | `dependency-check` | `dependency-check` | OWASP Dependency-Check (NVD) |
 | `zap` | `zap` | OWASP ZAP daemon for DAST |
@@ -430,10 +434,12 @@ Admins with SSH access can also use stdio through the running container
 
 ## Operations
 
-**Docker socket:** the worker controls the scanner containers through the
-Docker socket, which is equivalent to root access on the host. Run
-CodeAnalytics on a dedicated host or VM; the MCP server deliberately has no
-socket access.
+**Docker isolation:** worker, Trivy and MCP have no host Docker socket. Only the
+private semantic broker has daemon authority. Its closed schema rejects arbitrary
+commands, host mounts and privileged containers. Sonar uses private volume
+snapshots; Trivy uses local-image archives. See [Docker isolation](docs/docker-isolation.md)
+for policy, migration and the remaining broker/daemon trust boundary. Docker
+Engine 26 or newer is required.
 
 **Troubleshooting**
 

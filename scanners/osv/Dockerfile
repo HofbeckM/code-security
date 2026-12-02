@@ -2,18 +2,19 @@
 # OSV Scanner Container
 # =============================================================================
 # The version must match the osv-scanner service in docker-compose.yml.
-# osv-scanner v2.4.0 requires Go >= 1.26.4.
-FROM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS builder
+# OSV and its Go toolchain are pinned centrally in config/versions.yaml.
+FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 
 # Corporate root CAs in the builder too: without them "go install" fails
 # behind a proxy with TLS inspection when downloading from proxy.golang.org.
 COPY deployment/certs/ /usr/local/share/ca-certificates/
 RUN apk add --no-cache ca-certificates && update-ca-certificates
 
-RUN go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.4.0
+ARG OSV_SCANNER_VERSION=2.7.1
+RUN go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v${OSV_SCANNER_VERSION}
 
 # Final Image
-FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 LABEL maintainer="DevSecOps Team"
 LABEL description="Google OSV Scanner v2 for dependency CVE scans"

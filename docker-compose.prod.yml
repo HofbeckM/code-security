@@ -18,85 +18,92 @@
 services:
   db:
     restart: always
-    mem_limit: 512m
+    mem_limit: ${DB_MEMORY_LIMIT:-512m}
     # No port publishing - reachable only internally (devsecops-net).
 
   faraday-db:
     restart: always
-    mem_limit: 512m
+    mem_limit: ${FARADAY_DB_MEMORY_LIMIT:-512m}
 
   sonarqube:
     restart: always
-    mem_limit: 2g
+    mem_limit: ${SONARQUBE_MEMORY_LIMIT:-2g}
     ports:
       - "127.0.0.1:${SONARQUBE_PORT:-9001}:9000"
 
   valkey:
     restart: always
-    mem_limit: 256m
+    mem_limit: ${VALKEY_MEMORY_LIMIT:-256m}
 
   faraday:
     restart: always
-    mem_limit: 1g
+    mem_limit: ${FARADAY_MEMORY_LIMIT:-1g}
     ports:
       - "127.0.0.1:${FARADAY_PORT:-5985}:5985"
 
   faraday-worker:
     restart: always
-    mem_limit: 512m
+    mem_limit: ${FARADAY_WORKER_MEMORY_LIMIT:-512m}
+
+  faraday-beat:
+    restart: always
+    mem_limit: ${FARADAY_BEAT_MEMORY_LIMIT:-256m}
 
   trivy:
     restart: always
-    mem_limit: 512m
+    mem_limit: ${TRIVY_MEMORY_LIMIT:-512m}
 
   osv-scanner:
     restart: always
-    mem_limit: 512m
+    mem_limit: ${OSV_SCANNER_MEMORY_LIMIT:-512m}
 
   # Dependency-Check is a JVM application and keeps the NVD database in
   # memory - below 2g the scan aborts with an OutOfMemoryError.
   dependency-check:
     restart: always
-    mem_limit: 2g
+    mem_limit: ${DEPENDENCY_CHECK_MEMORY_LIMIT:-2g}
 
   gitleaks:
     restart: always
-    mem_limit: 256m
+    mem_limit: ${GITLEAKS_MEMORY_LIMIT:-256m}
 
   zap:
     restart: always
-    mem_limit: 1g
+    mem_limit: ${ZAP_MEMORY_LIMIT:-1g}
     ports:
       - "127.0.0.1:${ZAP_PORT:-8090}:8080"
 
   arq-worker:
     restart: always
-    mem_limit: 1g
+    mem_limit: ${ARQ_WORKER_MEMORY_LIMIT:-1g}
+
+  docker-broker:
+    restart: always
 
   # Builds and scans of a pipeline run (dotnet, node, scanners) need room.
   ci-agent:
     restart: always
-    mem_limit: 8g
+    mem_limit: ${CI_AGENT_MEMORY_LIMIT:-8g}
 
   ci-agent-main:
     restart: always
-    mem_limit: 8g
+    mem_limit: ${CI_AGENT_MAIN_MEMORY_LIMIT:-8g}
 
   # No host port: reachable only through the reverse proxy in devsecops-net
   # (see deployment/proxy) or via "docker exec -i" (stdio).
   mcp-server:
     restart: always
-    mem_limit: 512m
+    mem_limit: ${MCP_SERVER_MEMORY_LIMIT:-512m}
 
   registry:
     restart: always
-    mem_limit: 256m
+    mem_limit: ${REGISTRY_MEMORY_LIMIT:-256m}
     ports:
       - "127.0.0.1:${REGISTRY_PORT:-5000}:5000"
 
   reports-server:
     restart: always
-    mem_limit: 128m
+    mem_limit: ${REPORTS_SERVER_MEMORY_LIMIT:-128m}
     ports:
       - "127.0.0.1:8088:80"
 

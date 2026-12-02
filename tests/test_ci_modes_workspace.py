@@ -214,6 +214,38 @@ def test_a_copy_of_an_earlier_run_is_replaced_but_other_directories_are_not(
 # --- Unknown gate ---
 
 
+@pytest.mark.parametrize("sanitize", [False, True])
+def test_self_scan_does_not_copy_the_staging_directory_into_itself(tmp_path, sanitize):
+    source = tmp_path / "checkout"
+    source.mkdir()
+    (source / "app.py").write_text("print('self-scan')\n", encoding="utf-8")
+    (source / ".trivyignore").write_text("example\n", encoding="utf-8")
+    repos = source / "repos"
+    (repos / "other-project").mkdir(parents=True)
+    (repos / "other-project" / "foreign.py").write_text("foreign\n", encoding="utf-8")
+
+    assert ci_workspace.stage_source(repos, "self", source, sanitize=sanitize)
+    target = repos / "self"
+    assert (target / "app.py").read_text(encoding="utf-8") == "print('self-scan')\n"
+    assert not (target / "repos").exists()
+    assert (target / ".trivyignore").exists() is not sanitize
+    ci_workspace.unstage(repos, "self")
+    assert (repos / "other-project" / "foreign.py").exists()
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_staging_refuses_to_delete_its_own_source(tmp_path, nested):
+    repos = tmp_path / "repos"
+    target = repos / "self"
+    source = target / "nested" if nested else target
+    source.mkdir(parents=True)
+    (source / "app.py").write_text("keep me\n", encoding="utf-8")
+    (repos / f"{ci_workspace.STAGED_MARKER_PREFIX}self").touch()
+
+    assert not ci_workspace.stage_source(repos, "self", source, sanitize=False)
+    assert (source / "app.py").read_text(encoding="utf-8") == "keep me\n"
+
+
 def test_unknown_quality_gate_name_exits_1(env, monkeypatch):
     forbid_tracker_writes(monkeypatch)
     args = ci_args(checkout(env.tmp), "-p", "demo", "--quality-gate", "lenent")

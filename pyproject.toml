@@ -152,7 +152,9 @@ ignore = ["BLE001"]
 [tool.pylint.main]
 py-version = "3.12"
 ignore = [".venv", "venv", "__pycache__", ".git"]
-jobs = 0
+# dill's multiprocessing serializer still uses co_lnotab, removed in Python 3.15.
+# Sequential linting keeps the newest interpreter usable with current Pylint.
+jobs = 1
 
 [tool.pylint.messages_control]
 disable = [
@@ -173,7 +175,7 @@ max-attributes = 12
 max-line-length = 88
 
 [tool.coverage.run]
-source = ["src", "scripts", "utils"]
+source = ["scripts", "utils"]
 omit = [
     "*/tests/*",
     "*/__pycache__/*",

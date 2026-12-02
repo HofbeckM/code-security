@@ -76,3 +76,27 @@ def test_scanner_containers_of_somebody_else_are_never_removed(monkeypatch):
         "osv_scanner"
     ]
     assert not removed
+
+
+@pytest.mark.parametrize("osv_exit", [0, 1, 127])
+def test_frozen_scans_start_with_both_databases_and_priming_errors_fail(
+    monkeypatch, tmp_path, osv_exit
+):
+    calls = []
+
+    def fake(*args, check=True):  # pylint: disable=unused-argument
+        calls.append(args)
+        if "osv_scanner" in args:
+            assert (tmp_path / ".osv-cache-seed/requirements.txt").is_file()
+            return subprocess.CompletedProcess(args, osv_exit, "{}", "cache error")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(scanner_containers, "docker", fake)
+    if osv_exit == 127:
+        with pytest.raises(RuntimeError, match="OSV cache priming failed"):
+            scanner_containers.prime_databases(tmp_path)
+    else:
+        scanner_containers.prime_databases(tmp_path)
+    assert "--download-db-only" in calls[0]
+    assert "--download-offline-databases" in calls[1]
+    assert not list(tmp_path.iterdir())

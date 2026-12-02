@@ -1,0 +1,12 @@
+# Host Docker access belongs only to the broker; callers cannot change these.
+max_concurrent: 3
+max_timeout: 3600
+max_snapshot_bytes: 134217728
+max_snapshot_files: 50000
+max_image_bytes: 2147483648
+sonar_memory: 2g
+sonar_cpus: "2"
+sonar_pids: 256
+# Explicit local image namespaces; other references use the registry only.
+local_image_prefixes:
+  - codeanalytics/

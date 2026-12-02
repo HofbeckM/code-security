@@ -18,7 +18,7 @@ DEPENDABOT_SCHEMA = ROOT / "tests" / "schemas" / "dependabot-2.0.json"
 # Behaviour of the upstream .github/dependabot.yml before the generator existed.
 UPSTREAM_DEPENDABOT = [
     ("uv", ["/"]),
-    ("docker", ["/deployment/*", "/scanners/*"]),
+    ("docker", ["/deployment/*", "/scanners/*", "/agent"]),
     ("github-actions", ["/"]),
 ]
 
@@ -98,14 +98,14 @@ def test_both_has_no_overlap(repo):
         for r in renovate["packageRules"]
         if r.get("enabled") is False
     }
-    assert set(ceded) == {"dockerfile", "github-actions"}
+    assert set(ceded) == {"github-actions"}
     docker_dirs = dict(_ecosystems(dependabot))["docker"]
-    assert ceded["dockerfile"] == [f"{d[1:]}/Dockerfile" for d in docker_dirs]
+    assert "dockerfile" not in renovate["enabledManagers"]
+    assert "/agent" in docker_dirs
     assert ceded["github-actions"] == [".github/workflows/**", ".github/actions/**"]
-    # Compose files and the agent are left to Renovate alone.
+    # Compose images and agent binary downloads remain with Renovate.
     assert "docker-compose" in renovate["enabledManagers"]
     assert not {"docker-compose"} & {e for e, _ in _ecosystems(dependabot)}
-    assert all("agent" not in d for _, dirs in _ecosystems(dependabot) for d in dirs)
 
 
 def test_renovate_mode_owns_everything(repo):
@@ -126,7 +126,7 @@ def test_dependabot_mode_reports_unmanaged_areas(repo, caplog):
     assert _ecosystems(dependabot) == UPSTREAM_DEPENDABOT
     _validate_dependabot(dependabot)
     text = caplog.text
-    for area in ("compose-images", "agent-base-image", "agent-tool-versions"):
+    for area in ("compose-images", "agent-tool-versions"):
         assert f"not updated automatically: {area}" in text
     assert "TRIVY_VERSION" in text and "JDK_VERSION" in text
     assert "python-uv" not in text
@@ -315,7 +315,7 @@ DIGEST_PIN = re.compile(r"@sha256:[0-9a-f]{64}")
 # Files a built-in Renovate manager (or Dependabot) already reads.
 MANAGED_FILE = re.compile(
     r"(^|/)(Dockerfile|docker-compose[^/]*\.ya?ml|uv\.lock|requirements\.lock|"
-    r"renovate\.json)$|^docs/|^tests/golden/|^\.github/"
+    r"renovate\.json)$|^docs/|^tests/golden/|^\.github/|^config/versions\.yaml$"
 )
 
 
@@ -452,7 +452,7 @@ def test_recording_a_new_version_with_the_old_checksum_is_still_red(repo, caplog
     _set_tool(repo, "both")
     with caplog.at_level(logging.ERROR):
         assert du.main(["--root", str(repo), "--update-lock"]) == 1
-    assert "versions 0.72.0 and 9.9.9 share one checksum" in caplog.text
+    assert "versions 0.76.2 and 9.9.9 share one checksum" in caplog.text
 
 
 def test_a_changed_checksum_for_a_recorded_version_is_red(repo, caplog):

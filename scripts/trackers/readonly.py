@@ -30,8 +30,8 @@ class ReadOnlyDefectDojoClient(DefectDojoClient):
 class ReadOnlyDefectDojoTracker(DefectDojoTracker):
     """Reads the risk-accepted findings of a product, writes nothing."""
 
-    def __init__(self, product: str, settings: DefectDojoSettings):
-        super().__init__(product, settings)
+    def __init__(self, product: str, settings: DefectDojoSettings, branch: str = ""):
+        super().__init__(product, settings, branch)
         self._client = ReadOnlyDefectDojoClient(
             os.getenv("DEFECTDOJO_URL", ""), os.getenv(READ_KEY_ENV, "")
         )

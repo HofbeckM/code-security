@@ -18,6 +18,7 @@ permission to create products in the product type). Settings:
 trackers.defectdojo in config/repositories.yaml.
 """
 
+import hashlib
 import logging
 import os
 from datetime import date, timedelta
@@ -158,22 +159,34 @@ class DefectDojoTracker(Tracker):
     name = "defectdojo"
     editable = frozenset({"severity", "resolution", "confirmed"})
 
-    def __init__(self, product: str, settings: DefectDojoSettings):
+    def __init__(self, product: str, settings: DefectDojoSettings, branch: str = ""):
         super().__init__()
         if not product:
             raise TrackerError("DefectDojo product name is empty")
         self.product = product
+        self.branch = branch
+        suffix = hashlib.sha256(branch.encode()).hexdigest()[:16]
+        self.engagement_title = (
+            f"{settings.engagement[:150]} [{branch[:60]}:{suffix}]"
+            if branch
+            else settings.engagement
+        )
+        self.test_title = (
+            f"{settings.test_title[:150]} [{branch[:60]}:{suffix}]"
+            if branch
+            else settings.test_title
+        )
         self.settings = settings
         self._client: DefectDojoClient | None = None
         self._test: dict | None = None
 
     @property
     def cache_key(self) -> str:
-        return f"defectdojo:{self.product}"
+        return f"defectdojo:{self.product}:{self.branch}"
 
     @property
     def location(self) -> str:
-        return f"DefectDojo product '{self.product}'"
+        return f"DefectDojo product '{self.product}', branch '{self.branch}'"
 
     @property
     def client(self) -> DefectDojoClient:
@@ -216,15 +229,27 @@ class DefectDojoTracker(Tracker):
                     "enable_simple_risk_acceptance": True,
                 },
             )
+        if not create:
+            engagement = self.client.first(
+                "/engagements/",
+                {"product": product["id"], "name": self.engagement_title},
+            )
+            if engagement is None:
+                return None
+            self._test = self.client.first(
+                "/tests/", {"engagement": engagement["id"], "title": self.test_title}
+            )
+            return self._test
         engagement = self._get_or_create(
             "/engagements/",
-            {"product": product["id"], "name": self.settings.engagement},
+            {"product": product["id"], "name": self.engagement_title},
             {
-                "name": self.settings.engagement,
+                "name": self.engagement_title,
                 "product": product["id"],
                 "target_start": today,
                 "target_end": (date.today() + timedelta(days=3650)).isoformat(),
                 "engagement_type": "CI/CD",
+                "deduplication_on_engagement": True,
                 "status": "In Progress",
             },
         )
@@ -235,11 +260,12 @@ class DefectDojoTracker(Tracker):
         )
         self._test = self._get_or_create(
             "/tests/",
-            {"engagement": engagement["id"], "title": self.settings.test_title},
+            {"engagement": engagement["id"], "title": self.test_title},
             {
                 "engagement": engagement["id"],
                 "test_type": test_type["id"],
-                "title": self.settings.test_title,
+                "title": self.test_title,
+                "branch_tag": self.branch,
                 "target_start": f"{today}T00:00:00Z",
                 "target_end": f"{today}T00:00:00Z",
             },
@@ -282,6 +308,15 @@ class DefectDojoTracker(Tracker):
 
     def sync(self, findings: list[dict], complete_tools: set[str]) -> dict:
         test = self._ensure_test(create=True)
+        metadata = {"branch_tag": self.branch} if self.branch else {}
+        for field, env in (
+            ("commit_hash", "SCAN_COMMIT_SHA"),
+            ("build_id", "SCAN_BUILD_ID"),
+        ):
+            if value := os.getenv(env):
+                metadata[field] = value[:255]
+        if metadata:
+            self.client.request("PATCH", f"/tests/{test['id']}/", json=metadata)
         tickets = [self._ticket(f) for f in self._findings()]
         plan = plan_sync(findings, tickets, complete_tools, self._policy())
         self.accepted_keys = plan.accepted_keys
@@ -325,6 +360,8 @@ class DefectDojoTracker(Tracker):
         file_path = finding.get("_file")
         if file_path:
             payload["file_path"] = str(file_path)[:4000]
+        if isinstance(finding.get("_line"), int) and finding["_line"] > 0:
+            payload["line"] = finding["_line"]
         return payload
 
     def _create(self, test: dict, finding: dict) -> None:

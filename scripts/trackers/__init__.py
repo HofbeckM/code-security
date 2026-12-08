@@ -65,7 +65,9 @@ def make_tracker(name: str, repo: RepositoryConfig, config: ConfigManager) -> Tr
         from .defectdojo import DefectDojoTracker
 
         return DefectDojoTracker(
-            repo.defectdojo_product or repo.name, config.trackers.defectdojo
+            repo.defectdojo_product or repo.name,
+            config.trackers.defectdojo,
+            repo.branch,
         )
     raise TrackerError(f"Unknown tracker '{name}'")
 
@@ -174,7 +176,9 @@ def read_accepted_keys(
     findings, _counts, complete_tools = parse_reports(report_dir)
     try:
         tracker = ReadOnlyDefectDojoTracker(
-            repo.defectdojo_product or repo.name, config.trackers.defectdojo
+            repo.defectdojo_product or repo.name,
+            config.trackers.defectdojo,
+            repo.branch,
         )
         return tracker.read_accepted_keys(findings, complete_tools)
     except (TrackerError, requests.RequestException) as exc:

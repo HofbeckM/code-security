@@ -1,10 +1,12 @@
 checked_at: '2026-12-01'
 policy:
   releases: stable only; latest supported release; no prereleases
-  postgres: '18.7: latest major supported by SonarQube 26.11 (15 through 18). Major upgrades require an explicit dump/restore.'
-  ubuntu: '26.04: current Ubuntu LTS for the Azure Pipelines agent; Python and ICU come from its signed archive.'
-  upstream_dependencies: Vendor applications retain their upstream dependency constraints; do not independently upgrade their
-    entire embedded environments.
+  postgres: '18.7: latest major supported by SonarQube 26.11 (15 through 18). Major
+    upgrades require an explicit dump/restore.'
+  ubuntu: '26.04: current Ubuntu LTS for the Azure Pipelines agent; Python and ICU
+    come from its signed archive.'
+  upstream_dependencies: Vendor applications retain their upstream dependency constraints;
+    do not independently upgrade their entire embedded environments.
   sources:
   - https://registry.hub.docker.com/
   - https://registry-1.docker.io/v2/
@@ -13,7 +15,8 @@ policy:
   - https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json
   - https://docs.sonarsource.com/sonarqube-community-build/server-installation/installing-the-database
   python_constraint_exceptions:
-    redis: '5.3.1: arq 0.28.0 requires redis<6. Do not force redis 8.2 into that dependency graph.'
+    redis: '5.3.1: arq 0.28.0 requires redis<6. Do not force redis 8.2 into that dependency
+      graph.'
 images:
   airflow: apache/airflow:3.4.0-python3.12@sha256:818f94affc5bd7ce0be0cc04f2ace09aa8382e65190a73a08881229ff32700cb
   python: python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
@@ -22,7 +25,7 @@ images:
   nginx: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
   alpine: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
   golang: golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
-  sonarqube: sonarqube:26.11.0.134175-community@sha256:f5be5543cbce13bce24f394c7c2b226bc400d99d834d10cd9a714a32721318e2
+  sonarqube: sonarqube:26.12.0.136340-community@sha256:94ee8e7807f7eabc591eb00000a71d6d4e13327e631a3af0cd9b8abe2d3d6be6
   postgres: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
   registry: registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
   valkey: valkey/valkey:9.2.1-alpine@sha256:3ad5a213cb1bc2fd4a113c89b6248a88655a6bf1dda69519d04e03cd3e3d2742

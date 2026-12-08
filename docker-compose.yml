@@ -85,7 +85,7 @@ services:
     build:
       context: .
       dockerfile: ./deployment/sonarqube/Dockerfile
-    image: ${IMAGE_PREFIX:-codeanalytics}/sonarqube:26.11.0.134175-community
+    image: ${IMAGE_PREFIX:-codeanalytics}/sonarqube:26.12.0.136340-community
     container_name: sonarqube
     profiles:
       - sonarqube

@@ -98,13 +98,38 @@ def test_setup_creates_private_unique_credentials_and_refuses_overwrite(tmp_path
     content = output.read_text()
     assert "changeme_" not in content
     assert output.stat().st_mode & 0o777 == 0o600
+    assert directory.stat().st_mode & 0o777 == 0o700
     assert (directory / "reports-login.txt").stat().st_mode & 0o777 == 0o600
+    assert (directory / "reports.htpasswd").stat().st_mode & 0o777 == 0o600
     assert (directory / "reports.htpasswd").read_text().startswith("reports:$6$")
     with pytest.raises(ValueError):
         setup_env.create(output, directory)
     output.write_text("POSTGRES_PASSWORD=sonar\n")
     with pytest.raises(ValueError, match="POSTGRES_PASSWORD"):
         setup_env.validate(output)
+
+
+def test_setup_logs_no_credentials_or_private_paths(tmp_path, monkeypatch, capsys):
+    output = tmp_path / "private-output"
+    directory = tmp_path / "private-login-directory"
+    monkeypatch.setattr(
+        "sys.argv",
+        ["setup_env", "--output", str(output), "--secrets-dir", str(directory)],
+    )
+    setup_env.main()
+    assert capsys.readouterr().out == (
+        "Credential files created; see docs/setup-security.md for access.\n"
+    )
+
+
+def test_setup_records_nonroot_file_owner_for_containers(tmp_path, monkeypatch):
+    monkeypatch.setattr(setup_env.os, "getuid", lambda: 1234, raising=False)
+    monkeypatch.setattr(setup_env.os, "getgid", lambda: 2345, raising=False)
+    output = tmp_path / "env"
+    setup_env.create(output, tmp_path / "credentials")
+    values = setup_env.dotenv_values(output)
+    assert values["SCANNER_UID"] == values["MCP_UID"] == "1234"
+    assert values["SCANNER_GID"] == values["MCP_GID"] == "2345"
 
 
 def test_airflow_selection_excludes_arq_and_never_grants_daemon_access():

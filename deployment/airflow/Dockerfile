@@ -24,9 +24,11 @@ RUN python -c "import urllib.request; urllib.request.urlretrieve('https://nodejs
     && npm cache clean --force
 USER airflow
 COPY --chown=airflow:root deployment/airflow/requirements.txt /tmp/airflow-requirements.lock
-RUN pip install --no-cache-dir --require-hashes -r /tmp/airflow-requirements.lock
 ARG UV_VERSION=0.13.10
-RUN pip install --no-cache-dir "uv==${UV_VERSION}"
+RUN pip install --no-cache-dir "uv==${UV_VERSION}" \
+    && uv venv --python "$(command -v python)" /opt/airflow/venv \
+    && uv pip sync --python /opt/airflow/venv/bin/python --require-hashes /tmp/airflow-requirements.lock \
+    && uv pip check --python /opt/airflow/venv/bin/python
 WORKDIR /workspace
 COPY --chown=airflow:root pyproject.toml uv.lock /workspace/
 ENV UV_PROJECT_ENVIRONMENT=/workspace/.venv UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_SYSTEM_CERTS=1
@@ -35,5 +37,6 @@ COPY scripts/ /workspace/scripts/
 COPY utils/ /workspace/utils/
 COPY deployment/airflow/dags.py /opt/airflow/dags/codeanalytics.py
 COPY deployment/airflow/bootstrap.py /opt/airflow/bootstrap.py
-ENV PYTHONPATH=/workspace PYTHONDONTWRITEBYTECODE=1
+ENV PATH=/opt/airflow/venv/bin:$PATH \
+    PYTHONPATH=/workspace PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
 WORKDIR /opt/airflow

@@ -130,7 +130,7 @@ repositories and is bounded to ten minutes, with serial execution.
 
 The controller accepts only genuine same-repository Dependabot PRs to the default
 branch and a bounded diff of existing dependency declarations, locks, Docker
-image pins and Action SHAs. Docker Hub tag/digest pairs and upstream Action
+image pins and Action SHAs. Public Docker Hub/GHCR tag/digest pairs and upstream Action
 release commits are verified independently. It imports the changed pins into the
 central manifest, renders all references and `.tool-versions` (the CI Python/uv versions), and exports the
 agent lock from `uv.lock`. Airflow requirements are resolved with hashes and

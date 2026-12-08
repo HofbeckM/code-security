@@ -22,7 +22,8 @@ import pytest
 
 from scripts import accepted_keys, scan
 from scripts import findings as findings_module
-from scripts.trackers.defectdojo import TAG_AUTO_CLOSED, TAG_REOPENED
+from scripts.config_manager import DefectDojoSettings
+from scripts.trackers.defectdojo import TAG_AUTO_CLOSED, TAG_REOPENED, DefectDojoTracker
 from tests.e2e.defectdojo import defectdojo_instance
 from tests.e2e.scanner_containers import docker, scanner_workspace
 from tests.fixtures.fixture_repo import BASE, FIXED, REGRESSED
@@ -298,3 +299,27 @@ def test_the_instance_listens_on_the_loopback_only(dojo):
         check=True,
     ).stdout
     assert "0.0.0.0" not in listing and "::" not in listing
+
+
+def test_branch_sync_never_closes_or_deduplicates_another_branch(dojo, monkeypatch):
+    """One product, isolated engagements/tests, independent finding lifecycles."""
+    monkeypatch.setenv("DEFECTDOJO_URL", dojo.url)
+    monkeypatch.setenv("DEFECTDOJO_API_KEY", dojo.admin_key)
+    main = DefectDojoTracker("e2e-branches", DefectDojoSettings(), "main")
+    feature = DefectDojoTracker("e2e-branches", DefectDojoSettings(), "feature/example")
+    item = {
+        "name": "Synthetic branch finding",
+        "desc": "Tool: gitleaks",
+        "data": "File: app.py\nLine: 3",
+        "severity": "high",
+        "_dedup_key": "synthetic-branch-key",
+        "_tool": "gitleaks",
+        "_file": "app.py",
+        "_line": 3,
+    }
+    assert main.sync([dict(item)], {"gitleaks"})["created"] == 1
+    assert feature.sync([dict(item)], {"gitleaks"})["created"] == 1
+    assert main.sync([], {"gitleaks"})["closed"] == 1
+    assert main.download()[0]["status"] == "closed"
+    assert feature.download()[0]["status"] == "open"
+    assert main.download()[0]["id"] != feature.download()[0]["id"]

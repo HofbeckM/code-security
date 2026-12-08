@@ -14,6 +14,11 @@ export REDIS_PASSWORD="$(openssl rand -hex 24)"
 export FARADAY_PASSWORD="$(openssl rand -hex 24)"
 export FARADAY_DB_PASSWORD="$(openssl rand -hex 24)"
 export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+export ZAP_API_KEY="$(openssl rand -hex 24)"
+export REPORTS_PASSWORD="$(openssl rand -hex 24)"
+mkdir -p secrets
+printf '%s\n' "$REPORTS_PASSWORD" | openssl passwd -6 -stdin | sed 's/^/reports:/' > secrets/reports.htpasswd
+chmod 644 secrets/reports.htpasswd
 export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
 export HOST_PROJECT_ROOT="$PWD"
 project="codeanalytics-smoke-${GITHUB_RUN_ID}"
@@ -48,6 +53,8 @@ for service in faraday-worker faraday-beat arq-worker mcp-server docker-broker; 
     test -n "$container"
     test "$(docker inspect --format '{{.State.Running}}' "$container")" = true
 done
+
+"${compose[@]}" exec -T faraday python -c 'from importlib.metadata import version; print({p:version(p) for p in ("redis", "kombu", "celery")}); assert int(version("redis").split(".")[0]) < 6'
 
 uv run python - <<'PY'
 import os
@@ -88,12 +95,15 @@ report_root = Path("reports")
 (report_root / "header-check.sarif").write_text('{"runs": []}')
 (report_root / ".private-check").write_text("synthetic")
 try:
+    unauth = requests.get("http://127.0.0.1:8088/", timeout=10)
+    assert unauth.status_code == 401
+    assert requests.get("http://127.0.0.1:8088/", auth=("reports", "wrong"), timeout=10).status_code == 401
     for path, status in (("/", 200), ("/header-check.json", 200),
                          ("/header-check.html", 200), ("/header-check.sarif", 200),
                          ("/health", 200), ("/missing-check", 404),
                          ("/.private-check", 403)):
         response = requests.get("http://127.0.0.1:8088" + path,
-                                headers={"Origin": "https://untrusted.example"}, timeout=10)
+                                headers={"Origin": "https://untrusted.example"}, auth=("reports", os.environ["REPORTS_PASSWORD"]), timeout=10)
         assert response.status_code == status, (path, response.status_code)
         assert "Access-Control-Allow-Origin" not in response.headers, path
         assert response.headers["X-Content-Type-Options"] == "nosniff", path

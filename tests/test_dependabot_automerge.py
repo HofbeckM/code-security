@@ -184,7 +184,7 @@ def test_action_sha_must_match_upstream_tag():
 
 
 def test_image_digest_must_match_registry(monkeypatch):
-    token = Mock()
+    token = Mock(status_code=200)
     token.json.return_value = {"token": "anonymous-registry-token"}
     manifest = Mock(
         status_code=200, headers={"Docker-Content-Digest": "sha256:" + "b" * 64}
@@ -195,6 +195,45 @@ def test_image_digest_must_match_registry(monkeypatch):
         bot.verify_image("python:3.15.3-slim@sha256:" + "a" * 64)
     assert "GH_TOKEN" not in str(get.call_args_list)
     assert get.call_args.kwargs["allow_redirects"] is False
+
+
+def test_public_ghcr_verification_never_uses_workflow_credentials(monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "synthetic-workflow-token-not-for-registries")
+    token = Mock(status_code=200)
+    token.json.return_value = {"token": "anonymous-ghcr-token"}
+    digest = "sha256:" + "a" * 64
+    manifest = Mock(status_code=200, headers={"Docker-Content-Digest": digest})
+    get = Mock(side_effect=[token, manifest])
+    monkeypatch.setattr(bot.requests, "get", get)
+    bot.verify_image("ghcr.io/google/osv-scanner:v2.7.2@" + digest)
+    auth, request = get.call_args_list
+    assert auth.args == ("https://ghcr.io/token",)
+    assert auth.kwargs["params"] == {
+        "service": "ghcr.io",
+        "scope": "repository:google/osv-scanner:pull",
+    }
+    assert request.args == ("https://ghcr.io/v2/google/osv-scanner/manifests/v2.7.2",)
+    assert request.kwargs["headers"]["Authorization"] == "Bearer anonymous-ghcr-token"
+    assert all(call.kwargs["allow_redirects"] is False for call in get.call_args_list)
+    assert "synthetic-workflow-token-not-for-registries" not in str(get.call_args_list)
+
+
+@pytest.mark.parametrize("status", [302, 401, 403])
+def test_registry_auth_failure_never_follows_redirects(monkeypatch, status):
+    get = Mock(return_value=Mock(status_code=status))
+    monkeypatch.setattr(bot.requests, "get", get)
+    with pytest.raises(bot.NotEligible, match="authorization failed"):
+        bot.verify_image("ghcr.io/google/osv-scanner:v2.7.2@sha256:" + "a" * 64)
+    assert get.call_count == 1
+    assert get.call_args.kwargs["allow_redirects"] is False
+
+
+def test_unknown_registry_is_rejected_without_network_access(monkeypatch):
+    get = Mock()
+    monkeypatch.setattr(bot.requests, "get", get)
+    with pytest.raises(bot.NotEligible, match="Unsupported registry"):
+        bot.verify_image("registry.example.invalid/scanner:1.2.3@sha256:" + "a" * 64)
+    get.assert_not_called()
 
 
 def test_python_pin_is_synchronized_then_second_pass_is_idempotent(monkeypatch):

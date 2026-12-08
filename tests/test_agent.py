@@ -313,6 +313,19 @@ def _services(*files: str) -> dict:
         command += ["-f", name]
     result = subprocess.run(
         [*command, "config", "--format", "json"],
+        env={
+            **os.environ,
+            **{
+                key: "synthetic-compose-config"
+                for key in (
+                    "REDIS_PASSWORD",
+                    "POSTGRES_PASSWORD",
+                    "FARADAY_DB_PASSWORD",
+                    "FARADAY_PASSWORD",
+                    "ZAP_API_KEY",
+                )
+            },
+        },
         cwd=ROOT,
         capture_output=True,
         text=True,

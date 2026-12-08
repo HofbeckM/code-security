@@ -54,7 +54,7 @@ def test_secret_only_report_fails_the_gate_and_redacts_every_export(tmp_path):
     assert parse_trivy_findings(report)[0]["_rule"] == "secret/test-token"
 
 
-def test_secret_identity_survives_line_shifts_and_separates_duplicates(tmp_path):
+def test_secret_identity_is_location_based_and_separates_duplicates(tmp_path):
     results = [
         {
             "Target": "app/.env",
@@ -69,7 +69,9 @@ def test_secret_identity_survives_line_shifts_and_separates_duplicates(tmp_path)
     for secret in moved[0]["Secrets"]:
         secret["StartLine"] += 10
     new = parse_trivy_findings(_report(tmp_path, moved))
-    assert [f["_dedup_key"] for f in old] == [f["_dedup_key"] for f in new]
+    # Line-based identities deliberately trade line-move stability for stable
+    # occurrence identity when a different secret is removed.
+    assert {f["_dedup_key"] for f in old}.isdisjoint(f["_dedup_key"] for f in new)
     assert len({f["_dedup_key"] for f in new}) == 2
 
 

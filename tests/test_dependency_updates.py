@@ -15,11 +15,13 @@ from scripts import dependency_updates as du
 ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE = ROOT / "agent" / "Dockerfile"
 DEPENDABOT_SCHEMA = ROOT / "tests" / "schemas" / "dependabot-2.0.json"
-# Behaviour of the upstream .github/dependabot.yml before the generator existed.
+# Areas owned by Dependabot; each has exactly one updater.
 UPSTREAM_DEPENDABOT = [
     ("uv", ["/"]),
+    ("pip", ["/deployment/airflow"]),
     ("docker", ["/deployment/*", "/scanners/*", "/agent"]),
     ("github-actions", ["/"]),
+    ("docker", ["/", "/tests/e2e"]),
 ]
 
 
@@ -99,12 +101,12 @@ def test_both_has_no_overlap(repo):
         if r.get("enabled") is False
     }
     assert set(ceded) == {"github-actions"}
-    docker_dirs = dict(_ecosystems(dependabot))["docker"]
+    docker_dirs = next(d for e, d in _ecosystems(dependabot) if e == "docker")
     assert "dockerfile" not in renovate["enabledManagers"]
     assert "/agent" in docker_dirs
     assert ceded["github-actions"] == [".github/workflows/**", ".github/actions/**"]
-    # Compose images and agent binary downloads remain with Renovate.
-    assert "docker-compose" in renovate["enabledManagers"]
+    # Compose images move to Dependabot; binary downloads remain with Renovate.
+    assert "docker-compose" not in renovate["enabledManagers"]
     assert not {"docker-compose"} & {e for e, _ in _ecosystems(dependabot)}
 
 
@@ -126,7 +128,7 @@ def test_dependabot_mode_reports_unmanaged_areas(repo, caplog):
     assert _ecosystems(dependabot) == UPSTREAM_DEPENDABOT
     _validate_dependabot(dependabot)
     text = caplog.text
-    for area in ("compose-images", "agent-tool-versions"):
+    for area in ("embedded-image-pins", "agent-tool-versions"):
         assert f"not updated automatically: {area}" in text
     assert "TRIVY_VERSION" in text and "JDK_VERSION" in text
     assert "python-uv" not in text
@@ -183,9 +185,9 @@ def test_groups_and_limit_reach_both_tools(repo):
     renovate, dependabot = _generate(
         repo, "both", groups=groups, open_pull_requests_limit=3, schedule="daily"
     )
-    assert dependabot["updates"][2]["groups"] == {
-        "actions-minor": {"update-types": ["minor", "patch"]}
-    }
+    assert next(
+        u for u in dependabot["updates"] if u["package-ecosystem"] == "github-actions"
+    )["groups"] == {"actions-minor": {"update-types": ["minor", "patch"]}}
     assert {u["open-pull-requests-limit"] for u in dependabot["updates"]} == {3}
     _validate_dependabot(dependabot)
     assert renovate["prConcurrentLimit"] == 3

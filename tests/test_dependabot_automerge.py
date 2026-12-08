@@ -1,0 +1,321 @@
+"""Dependency automation must fail closed before any approval or merge."""
+
+import base64
+import copy
+import json
+from unittest.mock import Mock
+
+import pytest
+import yaml
+
+from scripts import dependabot_automerge as bot
+
+
+def pull_request():
+    return {
+        "number": 20,
+        "user": {"login": bot.BOT, "id": bot.BOT_ID, "type": "Bot"},
+        "head": {
+            "sha": "a" * 40,
+            "ref": "dependabot/docker/python-3.15.3",
+            "repo": {"full_name": "HofbeckM/code-security"},
+        },
+        "base": {"ref": "main", "sha": "b" * 40},
+        "state": "open",
+        "draft": False,
+        "mergeable_state": "clean",
+    }
+
+
+@pytest.mark.parametrize(
+    "before,after,allowed",
+    [
+        ("3.15.2-slim", "3.15.3-slim", True),
+        ("3.15.2-slim", "3.16.0-slim", True),
+        ("20261201", "20261208", True),
+        ("26.11.0.121334-community", "26.12.0.130000-community", True),
+        ("3.4.0-python3.12", "3.4.1-python3.12", True),
+        ("3.4.0-python3.12", "3.4.1-python3.13", False),
+        ("3.4.0", "4.0.0", False),
+        ("3.4.0", "3.3.9", False),
+        ("3.4.0", "3.5.0-rc1", False),
+        ("3.4.0", "latest", False),
+        ("3.15.2-slim", "3.15.3-alpine", False),
+    ],
+)
+def test_stable_forward_version_policy(before, after, allowed):
+    assert bot.same_major(before, after) is allowed
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("user", {"login": bot.BOT, "id": 123, "type": "Bot"}),
+        ("user", {"login": "some-human", "id": bot.BOT_ID, "type": "User"}),
+        ("draft", True),
+        ("state", "closed"),
+        ("head", {"repo": {"full_name": "attacker/fork"}, "ref": "dependabot/fake"}),
+        ("base", {"ref": "release"}),
+    ],
+)
+def test_reject_spoofed_author_fork_and_wrong_target(field, value):
+    pr = pull_request()
+    pr[field] = value
+    with pytest.raises(bot.NotEligible):
+        bot.ensure_identity(pr, "HofbeckM/code-security", "main")
+
+
+def test_dependency_constraint_update_cannot_modify_project_code():
+    text = (bot.ROOT / "pyproject.toml").read_text()
+    bot.validate_change(
+        "pyproject.toml", text, text.replace("requests>=2.32.5", "requests>=2.32.6")
+    )
+    for changed in (
+        text.replace("package = false", "package = true"),
+        text.replace("requests>=2.32.5", "requests>=3.0.0"),
+        text.replace("requests>=2.32.5", "requests @ https://evil.example/x.whl"),
+    ):
+        with pytest.raises(bot.NotEligible):
+            bot.validate_change("pyproject.toml", text, changed)
+
+
+def test_action_updates_cannot_add_steps_or_permissions():
+    old = (
+        f"steps:\n  - uses: actions/checkout@{'a' * 40} # v7.0.1\n"
+        "    with:\n      persist-credentials: false\n"
+    )
+    new = old.replace("a" * 40, "b" * 40).replace("v7.0.1", "v7.0.2")
+    bot.action_changes(old, new)
+    for changed in (new + "  - run: unsafe\n", new.replace("false", "true")):
+        with pytest.raises(bot.NotEligible):
+            bot.action_changes(old, changed)
+
+
+def test_image_update_cannot_change_commands_repository_or_variant():
+    old = f"FROM python:3.15.2-slim@sha256:{'a' * 64}\nRUN echo ok\n"
+    new = old.replace("3.15.2", "3.15.3").replace("a" * 64, "b" * 64)
+    bot.image_changes(old, new)
+    for changed in (
+        new.replace("echo ok", "echo unsafe"),
+        new.replace("python:", "evil:"),
+        new.replace("slim", "alpine"),
+    ):
+        with pytest.raises(bot.NotEligible):
+            bot.image_changes(old, changed)
+
+
+def test_lock_sources_and_artifact_urls_are_bounded():
+    old = {
+        "package": [
+            {
+                "name": "requests",
+                "version": "2.32.5",
+                "source": {"registry": "https://pypi.org/simple"},
+            }
+        ]
+    }
+    new = copy.deepcopy(old)
+    new["package"][0]["version"] = "2.32.6"
+    bot.stable_lock(old, new)
+    for patch in (
+        {"version": "3.0.0"},
+        {"version": "2.33.0rc1"},
+        {"source": {"git": "https://evil.example/source"}},
+        {
+            "sdist": {
+                "url": "https://evil.example/pkg.tar.gz",
+                "hash": "sha256:" + "a" * 64,
+            }
+        },
+    ):
+        candidate = copy.deepcopy(new)
+        candidate["package"][0].update(patch)
+        with pytest.raises(bot.NotEligible):
+            bot.stable_lock(old, candidate)
+
+
+def test_required_check_inventory_cannot_be_empty_or_shortened():
+    policy = yaml.safe_load((bot.ROOT / bot.CONFIG).read_text())["automerge"]
+    bot.validate_policy(policy)
+    with pytest.raises(bot.NotEligible):
+        bot.validate_policy({"required_checks": ["Lint and test"]})
+    assert not bot.ready_checks([], [])
+
+
+def test_new_transitive_prerelease_is_also_rejected():
+    package = {
+        "name": "existing",
+        "version": "1.0",
+        "source": {"registry": "https://pypi.org/simple"},
+    }
+    new = package | {"name": "new-transitive", "version": "1.0rc1"}
+    with pytest.raises(bot.NotEligible, match="Prerelease"):
+        bot.stable_lock({"package": [package]}, {"package": [package, new]})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"status": "in_progress"},
+        {"conclusion": "failure"},
+        {"conclusion": "skipped"},
+        {"app": {"slug": "some-other-app"}},
+    ],
+)
+def test_checks_must_finish_successfully_from_expected_app(change):
+    check = {
+        "name": "Lint and test",
+        "id": 1,
+        "status": "completed",
+        "conclusion": "success",
+        "app": {"slug": "github-actions"},
+    }
+    assert bot.ready_checks([check], ["Lint and test"])
+    newer = check | change | {"id": 2}
+    assert not bot.ready_checks([check, newer], ["Lint and test"])
+
+
+def test_action_sha_must_match_upstream_tag():
+    github = Mock()
+    github.call.return_value = {"object": {"type": "commit", "sha": "b" * 40}}
+    pin = bot.ACTION_PIN.search(f"- uses: actions/checkout@{'a' * 40} # v7.0.2")
+    with pytest.raises(bot.NotEligible):
+        bot.verify_action(github, pin)
+
+
+def test_image_digest_must_match_registry(monkeypatch):
+    token = Mock()
+    token.json.return_value = {"token": "anonymous-registry-token"}
+    manifest = Mock(
+        status_code=200, headers={"Docker-Content-Digest": "sha256:" + "b" * 64}
+    )
+    get = Mock(side_effect=[token, manifest])
+    monkeypatch.setattr(bot.requests, "get", get)
+    with pytest.raises(bot.NotEligible):
+        bot.verify_image("python:3.15.3-slim@sha256:" + "a" * 64)
+    assert "GH_TOKEN" not in str(get.call_args_list)
+    assert get.call_args.kwargs["allow_redirects"] is False
+
+
+def test_python_pin_is_synchronized_then_second_pass_is_idempotent(monkeypatch):
+    monkeypatch.setattr(bot, "verify_image", Mock())
+    path = "deployment/pipeline/Dockerfile"
+    old = (bot.ROOT / path).read_text()
+    new = old.replace("python:3.15.2-slim", "python:3.15.3-slim")
+    github = Mock()
+    github.content.side_effect = lambda name, _sha: (
+        new if name == path else (bot.ROOT / name).read_text()
+    )
+    additions = bot.prepare_changes(github, [{"filename": path}], "a" * 40)
+    updated = {
+        item["path"]: base64.b64decode(item["contents"]).decode() for item in additions
+    }
+    assert "3.15.3" in updated["config/versions.yaml"]
+    assert "python 3.15.3" in updated[".tool-versions"]
+    assert not any(name.startswith(".github/workflows/") for name in updated)
+    assert "3.15.3-slim" in updated["deployment/mcp/Dockerfile"]
+    updated[path] = new
+    github.content.side_effect = lambda name, _sha: updated.get(
+        name, (bot.ROOT / name).read_text()
+    )
+    assert not bot.prepare_changes(
+        github, [{"filename": name} for name in updated], "a" * 40
+    )
+
+
+def test_generated_file_edits_cannot_ride_on_a_bot_pr():
+    github = Mock()
+    github.content.return_value = "malicious generated content"
+    with pytest.raises(bot.NotEligible, match="Generated state"):
+        bot.prepare_changes(github, [{"filename": "config/versions.yaml"}], "a" * 40)
+
+
+def test_signed_commit_uses_head_lease_and_bot_identity():
+    github = Mock(repo="HofbeckM/code-security")
+    github.call.return_value = {
+        "data": {"createCommitOnBranch": {"commit": {"oid": "c" * 40}}}
+    }
+    assert bot.commit_changes(github, pull_request(), []) == "c" * 40
+    body = github.call.call_args.args[2]["variables"]["input"]
+    assert body["expectedHeadOid"] == "a" * 40
+    assert "github-actions[bot]" in body["message"]["body"]
+    assert "HofbeckM@" not in json.dumps(body)
+
+
+@pytest.mark.parametrize("head_changed", [False, True])
+def test_exact_head_and_green_checks_before_review_and_merge(head_changed):
+    pr = pull_request()
+    fresh = copy.deepcopy(pr)
+    if head_changed:
+        fresh["head"]["sha"] = "c" * 40
+    check = {
+        "name": "Lint and test",
+        "id": 1,
+        "status": "completed",
+        "conclusion": "success",
+        "app": {"slug": "github-actions"},
+    }
+    github = Mock(repo="HofbeckM/code-security")
+    github.repo_call.side_effect = [
+        {
+            "workflow_runs": [
+                {"path": f".github/workflows/{name}.yml", "event": "workflow_dispatch"}
+                for name in ("ci", "integration", "codeql")
+            ]
+        },
+        {"check_runs": [check]},
+        fresh,
+        {},
+        {"merged": True},
+    ]
+    if head_changed:
+        with pytest.raises(bot.NotEligible):
+            bot.finish_update(
+                github, pr, "a" * 40, {"required_checks": ["Lint and test"]}, "main"
+            )
+        assert not any(
+            c.args[0] in {"PUT", "POST"} for c in github.repo_call.call_args_list
+        )
+    else:
+        bot.finish_update(
+            github, pr, "a" * 40, {"required_checks": ["Lint and test"]}, "main"
+        )
+        assert github.repo_call.call_args.args == (
+            "PUT",
+            "/pulls/20/merge",
+            {"sha": "a" * 40, "merge_method": "squash"},
+        )
+
+
+def test_missing_checks_dispatches_ci_without_approval():
+    github = Mock(repo="HofbeckM/code-security")
+    github.repo_call.side_effect = [
+        # A queued pull_request run might require approval after a token push;
+        # it must not prevent the controller's explicit test dispatches.
+        {
+            "workflow_runs": [
+                {"path": ".github/workflows/ci.yml", "event": "pull_request"}
+            ]
+        },
+        None,
+        None,
+        None,
+        {"check_runs": []},
+    ]
+    bot.finish_update(
+        github, pull_request(), "a" * 40, {"required_checks": ["Lint and test"]}, "main"
+    )
+    posts = [c.args for c in github.repo_call.call_args_list if c.args[0] == "POST"]
+    assert len(posts) == 3
+    assert all(c[1].endswith("/dispatches") for c in posts)
+
+
+def test_no_merge_for_symlinks(monkeypatch):
+    pr = pull_request()
+    monkeypatch.setattr(bot.subprocess, "check_output", Mock(return_value="b" * 40))
+    github = Mock(repo="HofbeckM/code-security")
+    github.pages.return_value = [{"status": "modified", "filename": "uv.lock"}]
+    github.repo_call.return_value = {"tree": [{"path": "uv.lock", "mode": "120000"}]}
+    with pytest.raises(bot.NotEligible, match="Symlinks"):
+        bot.maintain(github, pr, {}, "main")
+    assert not github.content.called

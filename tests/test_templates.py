@@ -109,7 +109,11 @@ def test_azure_scan_step_has_no_secret_in_its_environment(name, _mode, steps):
     # the DefectDojo URL is configuration, not a secret
     assert not SECRET_VARIABLES.search(json.dumps(scan.get("env", {})))
     assert not SECRET_VARIABLES.search(scan["script"].replace("--secrets-file", ""))
-    assert set(scan.get("env", {})) <= {"DEFECTDOJO_URL"}
+    assert set(scan.get("env", {})) <= {
+        "DEFECTDOJO_URL",
+        "SCAN_COMMIT_SHA",
+        "SCAN_BUILD_ID",
+    }
 
 
 @pytest.mark.parametrize("_name,_mode,steps", AZURE, ids=[a[0] for a in AZURE])

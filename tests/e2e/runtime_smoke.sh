@@ -151,7 +151,9 @@ for _ in range(120):
     time.sleep(2)
 else:
     raise RuntimeError("SonarQube did not become ready")
-password = secrets.token_urlsafe(32)
+# Guarantee every required character class; random URL-safe text alone can
+# occasionally omit punctuation or digits and fail the vendor password policy.
+password = "Aa1!" + secrets.token_urlsafe(32)
 reply = requests.post(base + "/api/users/change_password", auth=("admin", "admin"),
                       data={"login": "admin", "previousPassword": "admin", "password": password}, timeout=15)
 reply.raise_for_status()

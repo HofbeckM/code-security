@@ -20,8 +20,13 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
-mkdir -p data repos/airflow-smoke reports
+mkdir -p data repos/airflow-smoke repos/airflow-origin reports
 printf 'print("synthetic safe source")\n' > repos/airflow-smoke/app.py
+cp repos/airflow-smoke/app.py repos/airflow-origin/app.py
+git -C repos/airflow-origin init -q -b main
+git -C repos/airflow-origin add app.py
+git -C repos/airflow-origin -c user.name=Smoke -c user.email=smoke@example.invalid \
+    commit -q -m 'Synthetic scan fixture'
 cat > config/repositories.yaml <<'YAML'
 global:
   scanners: [gitleaks]
@@ -32,7 +37,7 @@ schedule:
 repositories:
   smoke:
     name: airflow-smoke
-    url: https://example.invalid/smoke.git
+    url: file:///workspace/repos/airflow-origin
     branch: main
     enabled: true
     scan_types: [gitleaks]
@@ -40,4 +45,4 @@ YAML
 "${compose[@]}" --parallel 2 build
 "${compose[@]}" up -d --wait --wait-timeout 360
 [[ -z $("${compose[@]}" ps -q arq-worker) ]]
-uv run python tests/e2e/airflow_smoke.py
+PYTHONPATH="$PWD" uv run python tests/e2e/airflow_smoke.py

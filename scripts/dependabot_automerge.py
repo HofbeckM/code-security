@@ -262,20 +262,31 @@ def action_changes(old, new):
 
 
 def verify_image(ref):
-    """Verify a Docker Hub tag/digest without GitHub credentials."""
+    """Verify public Docker Hub/GHCR pins without workflow credentials."""
     image, digest = ref.split("@")
     repo, tag = image.rsplit(":", 1)
-    if "." in repo.split("/")[0] or ":" in repo.split("/")[0]:
-        raise NotEligible("Non-Docker-Hub pins require manual registry verification")
-    repo = repo if "/" in repo else "library/" + repo
-    token_response = requests.get(
+    registry, auth_url, service = (
+        "registry-1.docker.io",
         "https://auth.docker.io/token",
-        params={"service": "registry.docker.io", "scope": f"repository:{repo}:pull"},
-        timeout=30,
+        "registry.docker.io",
     )
-    token_response.raise_for_status()
+    if repo.startswith("ghcr.io/"):
+        repo = repo.removeprefix("ghcr.io/")
+        registry, auth_url, service = "ghcr.io", "https://ghcr.io/token", "ghcr.io"
+    else:
+        if "." in repo.split("/")[0] or ":" in repo.split("/")[0]:
+            raise NotEligible("Unsupported registry requires manual verification")
+        repo = repo if "/" in repo else "library/" + repo
+    token_response = requests.get(
+        auth_url,
+        params={"service": service, "scope": f"repository:{repo}:pull"},
+        timeout=30,
+        allow_redirects=False,
+    )
+    if token_response.status_code != 200:
+        raise NotEligible("Anonymous registry authorization failed")
     response = requests.get(
-        f"https://registry-1.docker.io/v2/{repo}/manifests/{tag}",
+        f"https://{registry}/v2/{repo}/manifests/{tag}",
         headers={
             "Authorization": "Bearer " + token_response.json()["token"],
             "Accept": (

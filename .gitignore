@@ -133,3 +133,13 @@ agent-cache-main/
 
 # Default target of scripts/backup.sh: dumps hold API tokens and password hashes
 defectdojo-backups/
+
+# Disposable CI self-scan workspace
+.runtime-source/
+.runtime-smoke.yaml
+
+# Locally generated credentials for the reports service.
+/secrets/
+
+/secrets-*/
+/.ci-secrets/

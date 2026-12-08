@@ -6,7 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+> **UPGRADE REQUIRES DATABASE MIGRATION:** PostgreSQL 18 uses new
+> `postgresql18_data` and `faraday_postgres18` volumes. Starting the stack before
+> restoring verified dumps creates **empty SonarQube and Faraday databases**.
+> Stop producers, preserve the old volumes, restore and verify both databases
+> before starting applications. See [upgrading](docs/upgrading.md).
+
 ### Added
+
+- Guarded Dependabot maintenance: central pin/lock synchronization, all-check
+  validation on the resulting SHA, and dependency-only reviews/merges subject to
+  server branch rules. Activation requires the documented repository settings.
+- CodeQL follow-up: owner-only permissions for every generated credential file,
+  a reports process matching the file owner, and constant setup output without
+  credential paths. Runtime checks reject hash access by an unrelated UID.
+- Opt-in Airflow 3.4 orchestration with FAB authentication, separate hash-locked
+  dependencies, central UTC schedules and MCP dispatch; ARQ remains the default.
+- Branch-isolated DefectDojo engagements/tests, commit/build metadata in the
+  pipeline templates and read-only IDE diagnostics.
+- Credential initialization and reports-server authentication. Compose refuses
+  missing passwords; ZAP's API is reachable only from its own container.
+- PR review follow-ups: sticky broker volume roots, Faraday Redis compatibility
+  pin/build check, line-based Trivy secret identity and documented export disk
+  budget. Trivy secret lines moving can change keys; values/hashes stay omitted.
 
 - CI modes `--ci` and `--ci-pr` for pipelines on an existing checkout (`--source`,
   `--project`, gate options), `merged.sarif` (SARIF 2.1.0, `SARIF_EXCLUDED_TOOLS`) and

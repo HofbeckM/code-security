@@ -123,8 +123,10 @@ steps:
           --secrets-file "$(Agent.TempDirectory)/testcenter-secrets"
           ${{ parameters.scanOptions }}
         displayName: Testcenter scan (main)
-        ${{ if ne(parameters.defectdojoUrl, '') }}:
-          env:
+        env:
+          SCAN_COMMIT_SHA: $(Build.SourceVersion)
+          SCAN_BUILD_ID: $(Build.BuildId)
+          ${{ if ne(parameters.defectdojoUrl, '') }}:
             DEFECTDOJO_URL: ${{ parameters.defectdojoUrl }}
   - ${{ if eq(parameters.mode, 'pr') }}:
       - script: >-

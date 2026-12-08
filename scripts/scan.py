@@ -1140,7 +1140,11 @@ def _scan_ci_project(config: ConfigManager, args: argparse.Namespace) -> int:
     if not valid:
         return 1
     # The profile never touches the gate: it only changes how SonarQube is run.
-    repo = dataclasses.replace(repo, build_profile=profile)
+    repo = dataclasses.replace(
+        repo,
+        build_profile=profile,
+        branch=ci_branch.expected_branch(repo, config, configured is not None),
+    )
     mode = CI_PR if args.ci_pr else CI_MAIN
     keys_usable, accepted_file_keys = _load_accepted_keys_file(args, name)
     baseline = baseline_gate.request_from_options(

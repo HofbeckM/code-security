@@ -112,10 +112,11 @@ def test_native_trivy_writes_report_without_docker(native_env):
 
 
 def test_native_osv_returns_stdout_only(native_env):
-    report_dir, _bin, _log = native_env
+    report_dir, _bin, log = native_env
     report = scanners.run_osv(make_repo(), report_dir)
     assert report is not None
     assert json.loads(report.read_text(encoding="utf-8")) == {"results": []}
+    assert "--no-ignore" in "\n".join(_logged(log))
 
 
 def test_native_gitleaks_writes_report(native_env):
@@ -137,6 +138,28 @@ def test_native_dependency_check_renames_report(native_env, monkeypatch):
     # The API key must not appear in the command line.
     assert "synthetic-nvd-key" not in "\n".join(_logged(log))
     assert "--propertyfile" in "\n".join(_logged(log))
+
+
+@pytest.mark.parametrize(
+    ("program", "runner", "folder"),
+    [
+        ("trivy", scanners.run_trivy, "trivy"),
+        ("gitleaks", scanners.run_gitleaks, "gitleaks"),
+        ("dependency-check", scanners.run_dependency_check, "dependency_check"),
+    ],
+)
+def test_native_scanner_error_discards_even_a_valid_partial_report(
+    native_env, program, runner, folder
+):
+    report_dir, bin_dir, _log = native_env
+    binary = bin_dir / program
+    binary.write_text(
+        binary.read_text(encoding="utf-8").replace("exit 0\n", "exit 2\n"),
+        encoding="utf-8",
+    )
+
+    assert runner(make_repo(), report_dir) is None
+    assert not list((report_dir / folder).glob("*.json"))
 
 
 def test_native_sonarqube_uses_project_base_dir(native_env):
@@ -309,8 +332,14 @@ def test_docker_frozen_databases(tmp_path, monkeypatch):
     trivy, osv, dependency_check = _docker_calls(tmp_path, monkeypatch, True)
 
     assert trivy[3:7] == ["trivy", "fs", "--skip-db-update", "--offline-scan"]
-    assert "/osv-scanner --offline-vulnerabilities --offline --format" in osv[-1]
-    assert "download" not in osv[-1]
+    assert osv[3:7] == [
+        "/osv-scanner",
+        "--offline-vulnerabilities",
+        "--offline",
+        "--format",
+    ]
+    assert "--download-offline-databases" not in osv
+    assert "sh" not in osv
     assert dependency_check[:7] == [
         "docker",
         "exec",
@@ -326,9 +355,11 @@ def test_docker_head_side_downloads_the_osv_database(tmp_path, monkeypatch):
     trivy, osv, dependency_check = _docker_calls(tmp_path, monkeypatch, False)
 
     assert "--skip-db-update" not in trivy
-    assert "/osv-scanner --offline-vulnerabilities --download-offline-databases " in (
-        osv[-1]
-    )
+    assert osv[3:6] == [
+        "/osv-scanner",
+        "--offline-vulnerabilities",
+        "--download-offline-databases",
+    ]
     assert "DC_NO_UPDATE=true" not in dependency_check
 
 
@@ -336,7 +367,7 @@ def test_docker_without_policy_keeps_the_commands(tmp_path, monkeypatch):
     trivy, osv, dependency_check = _docker_calls(tmp_path, monkeypatch, None)
 
     assert "--skip-db-update" not in trivy
-    assert "offline" not in osv[-1]
+    assert "--offline-vulnerabilities" not in osv
     assert "DC_NO_UPDATE=true" not in dependency_check
 
 

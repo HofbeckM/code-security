@@ -49,15 +49,24 @@ areas:
     renovate:
       manager: pep621
 
+  - id: airflow-python
+    description: Separate hash-locked Airflow runtime and providers
+    owner: dependabot
+    dependabot:
+      ecosystem: pip
+      directories: [/deployment/airflow]
+    renovate:
+      manager: pip_requirements
+
   - id: docker-from
     description: FROM lines of the Dockerfiles below deployment/* and scanners/*
     owner: dependabot
     dependabot:
       ecosystem: docker
-      directories: [/deployment/*, /scanners/*]
+      directories: [/deployment/*, /scanners/*, /agent]
     renovate:
       manager: dockerfile
-      directories: [deployment/*, scanners/*]
+      directories: [deployment/*, scanners/*, agent]
 
   - id: github-actions
     description: Actions used by the workflows
@@ -82,16 +91,13 @@ areas:
 
   - id: compose-images
     description: Third-party image tags and digests in the Compose files, including the end-to-end test stack
-    owner: renovate
+    owner: dependabot
+    dependabot:
+      ecosystem: docker
+      directories: [/, /tests/e2e]
     renovate:
       manager: docker-compose
-
-  - id: agent-base-image
-    description: Base image digest of the CI agent image
-    owner: renovate
-    renovate:
-      manager: dockerfile
-      file: agent/Dockerfile
+      files: ["docker-compose*.yml", "tests/e2e/docker-compose*.yml"]
 
   # Image references with a digest that sit in code, not in a Dockerfile or a
   # Compose file, so no built-in manager sees them. `pattern` is a Renovate
@@ -107,7 +113,7 @@ areas:
         - file: tests/e2e/scanner_containers.py
           pattern: '"(?<depName>[\w./-]+):(?<currentValue>[\w.-]+)"\s*"@(?<currentDigest>sha256:[a-f0-9]{64})"'
         - file: tests/e2e/test_templates_lint.py
-          pattern: '"(?<depName>[\w./-]+)"\s*"@(?<currentDigest>sha256:[a-f0-9]{64})"'
+          pattern: '"(?<depName>[\w./-]+):(?<currentValue>[\w.-]+)"\s*"@(?<currentDigest>sha256:[a-f0-9]{64})"'
         - file: scripts/executors/docker.py
           pattern: '"(?<depName>[\w./-]+):(?<currentValue>[\w.-]+)"\s*"@(?<currentDigest>sha256:[a-f0-9]{64})"'
         - file: tests/dotnet_smoke.sh
@@ -164,7 +170,7 @@ areas:
           datasource: dotnet-version
           package: dotnet-sdk
           # Stay on the LTS line this image is built on.
-          allowed_versions: "<11"
+          allowed_versions: "<12"
         # The JDK version appears twice: as "21.0.13.1_2" in the file name and
         # as "jdk-21.0.13.1%2B2" in the release path. `release_arg` names the
         # second ARG, which is rewritten together with the first one.
@@ -172,7 +178,7 @@ areas:
           release_arg: JDK_RELEASE
           checksum: JDK_SHA256
           datasource: github-releases
-          package: adoptium/temurin21-binaries
+          package: adoptium/temurin25-binaries
           extract_version: "^jdk-(?<version>.+)$"
           versioning: 'regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(\.(?<build>\d+))?[_+](?<revision>\d+)$'
         - arg: NODE_VERSION
@@ -180,4 +186,31 @@ areas:
           datasource: node-version
           package: node
           # Stay on the LTS line this image is built on.
-          allowed_versions: "<25"
+          allowed_versions: "<27"
+
+# Default-branch policy for dependency-only updates; never bypass branch rules.
+automerge:
+  enabled: true
+  # Stable patch/minor/image-digest updates. Majors and migrations stay for review.
+  required_checks:
+    - Lint and test
+    - Validate Compose files
+    - Analyze actions
+    - Analyze python
+    - CodeQL
+    - Build, start and scan the application
+    - Scanner and ticket lifecycle end-to-end
+    - Airflow orchestration end-to-end
+    - Build and verify every agent tool
+    - Build image airflow
+    - Build image arq-worker
+    - Build image mcp-server
+    - Build image reports-nginx
+    - Build image trivy-scanner
+    - Build image osv-scanner
+    - Build image gitleaks-scanner
+    - Build image dependency-check-scanner
+    - Build image sonar-scanner-cli
+    - Build image sonarqube
+    - Build image faraday
+    - Build image zap-scanner

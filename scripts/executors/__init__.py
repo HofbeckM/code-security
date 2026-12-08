@@ -7,6 +7,7 @@ from scripts.executors.base import (
     Executor,
     ExecutorUnsupportedError,
 )
+from scripts.executors.broker import BrokerExecutor
 from scripts.executors.docker import DockerExecutor
 from scripts.executors.native import NativeExecutor
 
@@ -15,6 +16,7 @@ DEFAULT_EXECUTOR = "docker"
 _EXECUTORS: dict[str, type[Executor]] = {
     "docker": DockerExecutor,
     "native": NativeExecutor,
+    "broker": BrokerExecutor,
 }
 
 __all__ = [

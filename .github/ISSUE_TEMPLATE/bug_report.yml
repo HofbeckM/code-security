@@ -1,0 +1,23 @@
+name: Reproducible bug
+description: Report a functional problem with reproduction and validation details.
+body:
+  - type: markdown
+    attributes:
+      value: "For vulnerabilities, use SECURITY.md and private reporting. Do not post credentials or sensitive scan reports."
+  - type: textarea
+    id: problem
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal reproduction
+      description: Include the commit, executor, enabled profiles and redacted configuration.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted logs and test results

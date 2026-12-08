@@ -348,12 +348,68 @@ def _ticket_incident_keys(vuln: dict) -> set[str]:
 # ==============================================================================
 
 
+def _trivy_code_findings(result: dict, severity_map: dict) -> list[dict]:
+    """Normalize secrets/IaC findings without copying secret values or snippets."""
+    target = _gitleaks_repo_relative(str(result.get("Target") or "unknown"))
+    findings = []
+    for category, key in (("secret", "Secrets"), ("misconfig", "Misconfigurations")):
+        for item in result.get(key) or []:
+            if category == "misconfig" and item.get("Status", "FAIL") != "FAIL":
+                continue
+            rule = f"{category}/{item.get('RuleID') or item.get('ID') or 'unknown'}"
+            line = int(
+                item.get("StartLine")
+                or (item.get("CauseMetadata") or {}).get("StartLine")
+                or 0
+            )
+            # Trivy's Match/Code fields can carry the actual credential. Neither
+            # they nor a hash of the secret belong in tickets, SARIF or MCP.
+            message = (
+                "Secret detected; value omitted"
+                if category == "secret"
+                else str(
+                    item.get("Message")
+                    or item.get("Title")
+                    or "Misconfiguration detected"
+                )
+            )
+            dedup = text_key(
+                "trivy",
+                rule,
+                target,
+                f"line:{line}" if category == "secret" else message,
+            )
+            findings.append(
+                {
+                    "name": f"[Trivy] {rule} in {Path(target).name}:{line}",
+                    "desc": f"**Tool:** Trivy\n**Rule:** {rule}\n**File:** {target}\n"
+                    f"**Line:** {line}\n\n{message}",
+                    "severity": severity_map.get(
+                        str(item.get("Severity", "HIGH")).upper(), "info"
+                    ),
+                    "data": f"Rule: {rule}\nFile: {target}\nLine: {line}",
+                    "refs": (
+                        []
+                        if category == "secret"
+                        else list(item.get("References") or [])
+                    ),
+                    "external_id": rule,
+                    "_rule": rule,
+                    "_dedup_key": dedup,
+                    "_tool": "trivy",
+                    "_file": target,
+                    "_line": line,
+                }
+            )
+    return findings
+
+
 def parse_trivy_findings(report_path: Path) -> list[dict]:
     """Parses a Trivy JSON report and returns Faraday vuln dicts."""
     with open(report_path, encoding="utf-8") as f:
         data = json.load(f)
 
-    findings = []
+    findings, code_findings = [], []
     results = data.get("Results", data.get("results", []))
     if isinstance(results, dict):
         results = results.get("Results", [])
@@ -367,8 +423,9 @@ def parse_trivy_findings(report_path: Path) -> list[dict]:
     }
 
     for result in results:
+        code_findings.extend(_trivy_code_findings(result, severity_map))
         target = result.get("Target", "unknown")
-        for vuln in result.get("Vulnerabilities", []):
+        for vuln in result.get("Vulnerabilities") or []:
             vuln_id = vuln.get("VulnerabilityID", "UNKNOWN")
             sev_raw = vuln.get("Severity", "UNKNOWN").upper()
             severity = severity_map.get(sev_raw, "info")
@@ -415,7 +472,7 @@ def parse_trivy_findings(report_path: Path) -> list[dict]:
                     ),
                 }
             )
-    return findings
+    return findings + _number_duplicate_findings(code_findings)
 
 
 def parse_osv_findings(report_path: Path) -> list[dict]:

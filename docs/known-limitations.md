@@ -5,8 +5,9 @@ so that nobody has to rediscover them.
 
 ## Existing code base
 
-- **ruff `EXE001`.** Eight existing scripts have a shebang line but no executable bit, so
-  `ruff check` reports eight `EXE001` findings. Either set the bit or drop the shebang.
+- **Executable entry points.** CI invokes Python and shell scripts through their
+  interpreter. Some helper files intentionally have no executable bit; use the
+  documented `python ...`, `bash ...` and Make targets to run them.
 - **Fixed container names.** The services in `docker-compose.yml` use fixed `container_name`
   values, so two copies of the stack on one Docker host collide. Remove the names (or make them
   depend on the project name) to run several stacks side by side.
@@ -27,6 +28,15 @@ so that nobody has to rediscover them.
 - **Gitleaks rule `curl-auth-user`.** It produces false positives on documentation and test
   files that show `curl -u user:password` examples. Allow-list such paths in the central
   configuration.
+- **Trivy result coverage.** Vulnerabilities, secrets and failed misconfiguration
+  checks are normalized into tickets, SARIF and the quality gate. Secret match/code
+  snippets are omitted from those exports. Misconfiguration scanning still needs
+  to be enabled explicitly in Trivy; license and crypto results are not normalized.
+- **Secret identity.** Identical Trivy secret rules in the same file are separated
+  by line number without storing a secret or its hash. Removing an earlier
+  occurrence without moving the remaining lines no longer changes their keys.
+  Moving lines can still close/reopen a ticket; duplicate matches on the same
+  line remain numbered. Old line-free Trivy secret keys are replaced once.
 
 ## Pipelines and SonarQube
 
@@ -59,10 +69,10 @@ so that nobody has to rediscover them.
 - **Network capture of the offline guarantee.** Pull request runs are documented and tested
   to use only local databases. A packet capture that shows no outgoing traffic during such a
   run was not recorded.
-- **Report-task location with a real SonarQube.** The export finds `report-task.txt` under
-  the scanner's working folder (`.scannerwork`, the .NET scanner's `.sonarqube/out/.sonar`, the
-  Docker executor's mounted folder). The lookup and the API calls are tested against a fake
-  server; a run against a real SonarQube is still to be recorded.
+- **Sonar integration scope.** Full-stack CI includes a real CLI analysis through
+  the isolated broker, report-task verification and own-analysis export. A real
+  .NET SonarScanner build/analysis remains unmeasured; its lookup/API contracts
+  still use test doubles.
 - **Real pipeline runs.** The Azure and GitHub templates are linted and expanded in tests,
   but no run on a real organisation or repository was done.
 - **Renovate lookups of agent tool versions.** Lookups against GitHub need a token; the
@@ -75,7 +85,3 @@ so that nobody has to rediscover them.
   unit-tested. Not done yet.
 - **`scripts/scan.py` size.** The orchestration module is large and `scan_ci` takes nine
   arguments; an options object would simplify both.
-- **OSV and `.gitignore`.** OSV leaves out files that a `.gitignore` above `repos/` ignores,
-  so a native run from a checkout that ignores `repos/` fails with a "no package read"
-  error instead of reporting nothing. See "Source copy and empty scans" in
-  [ci-mode.md](ci-mode.md).

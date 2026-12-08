@@ -12,11 +12,25 @@ set -e
 CONFIG="${FARADAY_HOME:-/home/faraday}/.faraday/config/server.ini"
 
 if [ -n "${REDIS_URL:-}" ] && [ -f "$CONFIG" ]; then
-    sed -i \
-        -e "s|^#\?celery_broker_url = .*|celery_broker_url = ${REDIS_URL}|" \
-        -e "s|^#\?celery_backend_url = .*|celery_backend_url = ${REDIS_URL}|" \
-        -e "s|^#\?redis_session_storage = .*|redis_session_storage = ${REDIS_URL}|" \
-        "$CONFIG"
+    # A Redis password may contain '&' or a delimiter meaningful to sed.
+    # A replacement callback keeps the URL literal and out of the argv list.
+    python - "$CONFIG" <<'PY'
+import os
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+pattern = re.compile(
+    r"^[ \t]*#?(celery_broker_url|celery_backend_url|redis_session_storage)[ \t]*=.*$",
+    re.MULTILINE,
+)
+text = pattern.sub(
+    lambda match: f"{match.group(1)} = {os.environ['REDIS_URL']}",
+    path.read_text(encoding="utf-8"),
+)
+path.write_text(text, encoding="utf-8")
+PY
 fi
 
 exec "$@"

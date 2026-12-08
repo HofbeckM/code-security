@@ -40,6 +40,7 @@ HEADER = "generated - edit config/dependency-updates.yaml, then run `make deps-c
 RENOVATE_SCHEMA = "https://docs.renovatebot.com/renovate-schema.json"
 RENOVATE_MANAGERS = {
     "pep621": "pep621",
+    "pip_requirements": "pip_requirements",
     "dockerfile": "dockerfile",
     "github-actions": "github-actions",
     "docker-compose": "docker-compose",

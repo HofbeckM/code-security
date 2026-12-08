@@ -133,6 +133,40 @@
                 "command": "open http://localhost:5985"
             },
             "problemMatcher": []
+        },
+        {
+            "label": "DefectDojo: Branch findings (read only)",
+            "type": "process",
+            "command": "uv",
+            "args": [
+                "run",
+                "python",
+                "-m",
+                "scripts.ide_findings",
+                "--project",
+                "${input:repoKey}",
+                "--branch",
+                "${input:dojoBranch}"
+            ],
+            "problemMatcher": {
+                "owner": "defectdojo",
+                "fileLocation": [
+                    "relative",
+                    "${workspaceFolder}"
+                ],
+                "pattern": {
+                    "regexp": "^(.*):(\\d+):(\\d+): (warning): (.*)$",
+                    "file": 1,
+                    "line": 2,
+                    "column": 3,
+                    "severity": 4,
+                    "message": 5
+                }
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated"
+            }
         }
     ],
     "inputs": [
@@ -147,6 +181,12 @@
             "type": "promptString",
             "description": "Repository key from config/repositories.yaml",
             "default": "my_app"
+        },
+        {
+            "id": "dojoBranch",
+            "type": "promptString",
+            "description": "DefectDojo branch to read",
+            "default": "main"
         }
     ]
 }

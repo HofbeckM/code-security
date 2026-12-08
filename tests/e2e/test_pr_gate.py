@@ -115,6 +115,20 @@ def add_secret_line(
     assert SECRET_FILE  # the fixture's own secret file is not touched
 
 
+def assert_marker_cannot_hide_secret(outcome):
+    """The marker defense remains mandatory even if Trivy also finds the token."""
+    assert outcome["code"] == 2
+    rows = outcome["data"]["new"]
+    markers = [row for row in rows if row["rule"] == baseline_gate.MARKER_RULE]
+    assert len(markers) == 1
+    for row in rows:
+        if row not in markers:
+            assert row["tool"] == "trivy"
+            assert row["rule"] == "secret/aws-access-key-id"
+            assert row["file"] == markers[0]["file"]
+    assert secret_value() not in json.dumps(outcome["data"])
+
+
 def test_an_inline_allow_marker_cannot_hide_a_new_secret(gate):
     add_secret_line(gate.repo, "  # gitleaks:allow")
 
@@ -124,10 +138,7 @@ def test_an_inline_allow_marker_cannot_hide_a_new_secret(gate):
     head = list((outcome["reports"] / "gitleaks").glob("gitleaks-*.json"))
     assert json.loads(head[0].read_text(encoding="utf-8")) == []
     # ... and the gate is red anyway, because of the marker.
-    assert outcome["code"] == 2
-    assert [row["rule"] for row in outcome["data"]["new"]] == [
-        baseline_gate.MARKER_RULE
-    ]
+    assert_marker_cannot_hide_secret(outcome)
 
 
 def test_the_same_secret_without_a_marker_is_found_by_gitleaks(gate):
@@ -137,8 +148,12 @@ def test_the_same_secret_without_a_marker_is_found_by_gitleaks(gate):
 
     assert outcome["code"] == 2
     rows = outcome["data"]["new"]
-    assert [row["tool"] for row in rows] == ["gitleaks"]
-    assert rows[0]["file"] == "app/extra.py"  # repo-relative, not the container path
+    assert {row["tool"] for row in rows} == {"trivy", "gitleaks"}
+    # Repo-relative, not a container path; both scanners contribute to the gate.
+    assert {row["file"] for row in rows} == {"app/extra.py"}
+    assert next(row for row in rows if row["tool"] == "trivy")["rule"] == (
+        "secret/aws-access-key-id"
+    )
     assert secret_value() not in json.dumps(outcome["data"])
 
 
@@ -155,10 +170,7 @@ def test_a_marker_cannot_be_smuggled_past_the_detector(gate, project, kwargs):
 
     outcome = gate(project, "pr", "--baseline-ref", "fixed")
 
-    assert outcome["code"] == 2
-    assert [row["rule"] for row in outcome["data"]["new"]] == [
-        baseline_gate.MARKER_RULE
-    ]
+    assert_marker_cannot_hide_secret(outcome)
 
 
 @pytest.mark.parametrize(
@@ -173,7 +185,4 @@ def test_a_marker_behind_a_unicode_line_break_cannot_hide_a_secret(gate, separat
 
     head = list((outcome["reports"] / "gitleaks").glob("gitleaks-*.json"))
     assert json.loads(head[0].read_text(encoding="utf-8")) == []
-    assert outcome["code"] == 2
-    assert [row["rule"] for row in outcome["data"]["new"]] == [
-        baseline_gate.MARKER_RULE
-    ]
+    assert_marker_cannot_hide_secret(outcome)

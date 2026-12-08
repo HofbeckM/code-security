@@ -145,11 +145,15 @@ def run_trivy(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     previous_report = _latest_trivy_report(report_dir)
 
     severity = os.getenv("TRIVY_SEVERITY", "CRITICAL,HIGH,MEDIUM")
-    executor.trivy_fs(
+    ok, _output = executor.trivy_fs(
         repo.name, REPOS_DIR / repo.name, report_dir, report_name, severity
     )
 
     report_path = report_dir / "trivy" / report_name
+    if not ok:
+        report_path.unlink(missing_ok=True)
+        logger.error("Trivy failed; discarding any incomplete report")
+        return None
     if not report_path.exists():
         # Without a repo report, don't write an image-only report either: the
         # import would otherwise close all filesystem findings as "no longer found".
@@ -397,6 +401,10 @@ def run_dependency_check(repo: RepositoryConfig, report_dir: Path) -> Path | Non
     )
 
     report_path = report_dir / "dependency_check" / report_name
+    if not ok:
+        report_path.unlink(missing_ok=True)
+        logger.error("Dependency-Check failed; discarding any incomplete report")
+        return None
     if report_path.exists():
         logger.info("Dependency-Check Report: %s", report_path)
         return report_path
@@ -421,11 +429,15 @@ def run_gitleaks(repo: RepositoryConfig, report_dir: Path) -> Path | None:
     )
 
     report_path = report_dir / "gitleaks" / report_name
+    if not ok:
+        report_path.unlink(missing_ok=True)
+        logger.error("Gitleaks failed; discarding any incomplete report")
+        return None
     if report_path.exists():
         logger.info("Gitleaks Report: %s", report_path)
         return report_path
 
-    # Gitleaks exit 0 = no secrets = empty report
+    # With --exit-code 0, findings do not masquerade as scanner failures.
     if ok:
         logger.info("Gitleaks: no secrets found")
         # Write an empty array so that the parser does not crash

@@ -17,7 +17,6 @@
         "trivy_scanner",
         "trivy",
         "fs",
-        "--insecure",
         "--severity",
         "CRITICAL,HIGH,MEDIUM",
         "--format",
@@ -64,7 +63,6 @@
         "trivy_scanner",
         "trivy",
         "image",
-        "--insecure",
         "--image-src",
         "remote,docker",
         "--scanners",
@@ -112,9 +110,11 @@
         "docker",
         "exec",
         "osv_scanner",
-        "sh",
-        "-c",
-        "/osv-scanner --format json --recursive /scan/demo 2>/dev/null"
+        "/osv-scanner",
+        "--format",
+        "json",
+        "--recursive",
+        "/scan/demo"
       ],
       300
     ]
@@ -167,6 +167,8 @@
         "--report-path",
         "/reports/demo/gitleaks/gitleaks-T0.json",
         "--no-git",
+        "--exit-code",
+        "0",
         "--redact"
       ],
       300

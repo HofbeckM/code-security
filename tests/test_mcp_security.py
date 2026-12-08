@@ -100,6 +100,15 @@ def test_roles_are_enforced_per_tool(middleware, store):
     assert middleware.app.calls == [json.dumps(_call("list_findings")).encode()]
 
 
+@pytest.mark.parametrize("params", [None, "bad", ["name", "list_findings"], 7, True])
+def test_malformed_tool_parameters_are_client_errors(middleware, store, params):
+    token = auth.create_token("reader", "read", 1, store.path)
+    assert (
+        _request(middleware, token, _call("list_findings") | {"params": params}) == 400
+    )
+    assert not middleware.app.calls
+
+
 def test_missing_token_body_limit_and_lockout(middleware, store):
     admin = auth.create_token("admin", "admin", 1, store.path)
 

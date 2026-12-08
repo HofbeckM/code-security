@@ -47,6 +47,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from scripts import scan_runs, worker_control
 from scripts.config_manager import get_config
+from scripts.docker_broker.client import BrokerError
+from scripts.docker_broker.client import request as broker_request
 from scripts.scan import REPORTS_DIR, REPOS_DIR, find_repo_config
 from utils.helpers import setup_logging
 
@@ -239,14 +241,22 @@ def _build_cron_jobs() -> list:
 # ==========================================================================
 # Control channel for the MCP server (scripts/worker_control.py)
 # ==========================================================================
-# The MCP server has neither the Docker socket nor root privileges. Container
-# status, restart requests and deleting repo data therefore go through the
-# worker, which has these privileges for the scans anyway.
+# MCP and the default worker have no Docker socket or root privileges.
+# Status comes from the broker; restart and repository cleanup stay local
+# worker operations triggered through the Redis queue.
 
 _WORKER_STARTED = datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _container_states() -> dict[str, dict]:
+    if os.getenv("SCAN_EXECUTOR") == "broker":
+        try:
+            return broker_request("status")["states"]
+        except (BrokerError, OSError, KeyError):
+            return {
+                name: {"state": "unknown"}
+                for name in worker_control.MONITORED_CONTAINERS
+            }
     states: dict[str, dict] = {}
     for name in worker_control.MONITORED_CONTAINERS:
         try:

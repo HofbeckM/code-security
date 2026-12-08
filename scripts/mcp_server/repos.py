@@ -389,6 +389,7 @@ def add_branch(
         token_env=base.token_env or None,
         trackers=base.trackers or None,
         github_repository=base.github_repository or None,
+        defectdojo_product=base.defectdojo_product or base.name,
         branch_of=base.key,
     )
     return add_repository(

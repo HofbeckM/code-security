@@ -10,7 +10,7 @@ from arq import create_pool
 from arq.connections import RedisSettings
 from arq.jobs import Job
 
-from scripts import scan_runs, worker_control
+from scripts import airflow_orchestrator, scan_runs, worker_control
 
 from . import config_store
 from .common import (
@@ -56,8 +56,12 @@ def _dispatch(record: dict) -> dict:
     try:
         if EXECUTOR == "local":
             _local_pool.submit(scan_runs.execute_run, record["run_id"])
-        else:
+        elif EXECUTOR == "airflow":
+            airflow_orchestrator.dispatch(record)
+        elif EXECUTOR == "arq":
             asyncio.run(_enqueue(record["run_id"], record["repo_key"], options))
+        else:
+            raise ValueError(f"Unknown scan orchestrator: {EXECUTOR}")
     # Enqueue errors are recorded in the run record
     # pylint: disable-next=broad-exception-caught
     except Exception as exc:
@@ -273,6 +277,12 @@ async def _redis_call(fn):
 def enqueue_job(function: str, **kwargs) -> str:
     """Enqueues a worker job (e.g. delete_repository_data), returns the job ID."""
 
+    if EXECUTOR == "airflow":
+        raise ValueError(
+            "ARQ maintenance jobs are unavailable with Airflow; "
+            "use the documented operator commands"
+        )
+
     async def _run(redis):
         job = await redis.enqueue_job(function, **kwargs)
         if job is None:
@@ -301,6 +311,13 @@ async def _queue_info(redis) -> dict:
 
 
 def system_status() -> dict:
+    if EXECUTOR == "airflow":
+        return {
+            "executor": "airflow",
+            "health": airflow_orchestrator.api("GET", "/monitor/health"),
+            "hint": "Airflow UI manages DAG runs and scheduler health; "
+            "ARQ controls are unavailable",
+        }
     try:
         info = asyncio.run(_redis_call(_queue_info))
     # Redis being unreachable is a valid result of the status query
@@ -359,6 +376,11 @@ def restart_worker(force: bool = False) -> dict:
     (without force only once no job is running anymore); the container's
     restart policy starts it again.
     """
+    if EXECUTOR == "airflow":
+        raise ValueError(
+            "Use docker compose restart airflow-scheduler; "
+            "ARQ restart RPC is unavailable"
+        )
     running = [
         r
         for r in scan_runs.list_runs(statuses=["running"], limit=None)

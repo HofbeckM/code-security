@@ -110,3 +110,11 @@ License texts: <https://www.sonarsource.com/license/> and
 | Dependabot configuration schema (`tests/schemas/dependabot-2.0.json`) | Validates the generated `.github/dependabot.yml` in tests | Apache-2.0 (SchemaStore) | Unmodified copy from <https://www.schemastore.org/dependabot-2.0.json>; test fixture only, not shipped in images or packages. See `tests/schemas/README.md`. |
 | Renovate (`renovate-config-validator`) | Validates the generated `renovate.json`; run manually from its official image, pinned by digest | AGPL-3.0 | Test and maintenance tool only; not part of any image or package of this project. |
 | actionlint | Lints the pipeline templates (`tests/e2e/test_templates_lint.py`), run from its official image | MIT | Test tool only; not shipped. |
+
+## Optional Apache Airflow runtime
+
+Apache Airflow and the FAB, standard and PostgreSQL providers are Apache-2.0
+projects. The opt-in Airflow image and independently hash-locked environment
+retain their upstream licenses and notices, including transitive dependencies.
+See `deployment/airflow/requirements.in` and `requirements.txt`; the scanner
+environment and the normal ARQ installation remain separate.

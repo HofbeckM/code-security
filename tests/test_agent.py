@@ -275,9 +275,15 @@ def test_no_process_environment_holds_the_token_while_a_job_runs(agent):
     assert result.returncode == 0, result.stdout
     leaks, parent_owner = agent.probe()[0].split()
     assert leaks == "leaks=0"
-    # the supervisor holds the token for the deregistration; its /proc entry
-    # is root-owned, which is what denies a job the read of its memory
-    assert parent_owner == "owner-of-parent=0"
+    # Undumpable /proc files are root-owned. In a user namespace without a
+    # mapping for UID 0, stat reports the kernel's overflow UID instead.
+    root_is_mapped = any(
+        int(line.split()[0]) == 0
+        for line in Path("/proc/self/uid_map").read_text(encoding="utf-8").splitlines()
+    )
+    overflow = Path("/proc/sys/kernel/overflowuid").read_text(encoding="utf-8")
+    expected_owner = 0 if root_is_mapped else int(overflow.strip())
+    assert parent_owner == f"owner-of-parent={expected_owner}"
 
 
 def test_the_supervisor_starts_without_the_token_in_its_environment(agent):
@@ -307,6 +313,19 @@ def _services(*files: str) -> dict:
         command += ["-f", name]
     result = subprocess.run(
         [*command, "config", "--format", "json"],
+        env={
+            **os.environ,
+            **{
+                key: "synthetic-compose-config"
+                for key in (
+                    "REDIS_PASSWORD",
+                    "POSTGRES_PASSWORD",
+                    "FARADAY_DB_PASSWORD",
+                    "FARADAY_PASSWORD",
+                    "ZAP_API_KEY",
+                )
+            },
+        },
         cwd=ROOT,
         capture_output=True,
         text=True,

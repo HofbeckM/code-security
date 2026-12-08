@@ -44,17 +44,47 @@
   changing `SCANNER_UID`/`SCANNER_GID` (never remove volumes whose data you cannot download
   again).
 - Registry credentials for image scans are mounted at `/scanner/.docker` (`DOCKER_CONFIG`).
-- `DOCKER_GID` must be the group id of the Docker socket (`getent group docker`), otherwise
-  Trivy image scans cannot reach the daemon.
+- `DOCKER_GID` must match the group that owns the actual Docker socket
+  (`stat -c %g /var/run/docker.sock`). Only the broker receives that group;
+  Trivy receives exported local image archives instead of daemon access.
 
-## Accepted risk: Docker socket mounts
+## Docker host boundary
 
-The `trivy` and `arq-worker` services mount `/var/run/docker.sock`. This is the full Docker API,
-also with `:ro` (the flag only protects the socket file, not what can be done through it): a
-process in these containers that is compromised can start privileged containers and take over
-the host. The mounts stay because Trivy image scans (local daemon source) and the worker's
-`docker run` of the SonarScanner container need them. Mitigations in place: both containers
-have no published ports, scan only repositories configured by the operator, and Trivy itself now
-runs as an unprivileged user. Do not expose these services to untrusted networks, and do not
-add more services with a socket mount. A socket proxy with a restricted API or rootless
-Docker would remove the risk; both are out of scope for the current version.
+The default worker and Trivy no longer mount the host Docker socket. A private,
+semantic broker validates the finite scanner/status operations, scopes container
+identities to this Compose project and owns all temporary Sonar mounts. Local
+images reach Trivy as read-only archives. See [Docker isolation](docker-isolation.md)
+for policy, migration and adversarial/runtime checks.
+
+Only docker-broker retains full host Docker API authority, including with a
+read-only socket mount. Keep its Unix socket private and its code/policy
+immutable. Broker or daemon compromise can still affect the host; a dedicated
+or rootless Docker host adds another boundary for hostile workloads.
+
+## Production acceptance
+
+Passing CI is evidence for its tested Linux/Compose setup, not approval of an
+existing production installation. Before enabling scan producers:
+
+1. Review the current PR's checks, security alerts and
+   [known limitations](known-limitations.md). A skipped or stubbed integration
+   is not a successful live integration. Test the actual Azure registration,
+   .NET build profile, tracker permissions and private registries you will use.
+2. Verify Docker/Compose prerequisites, application-directory ownership and
+   broker policy using the [isolation migration guide](docker-isolation.md).
+   Keep the broker's socket and the Docker host restricted to trusted operators.
+3. Generate installation-specific passwords and tokens, restrict their scopes,
+   and configure TLS and authentication before exposing an endpoint. Keep raw
+   reports private: they contain source paths and security findings.
+4. Back up application databases, media, configuration and required secrets;
+   restore into a separate instance and verify application access and findings.
+   The [DefectDojo backup helper](backup.md) covers DefectDojo only. Follow the
+   [database upgrade procedure](upgrading.md) for SonarQube and Faraday, and
+   preserve the previous images and volumes for rollback.
+5. Run representative source/image scans, inspect normalized findings and
+   failing quality gates, verify restart/recovery, and measure disk, memory and
+   concurrent-job limits under the intended load. Monitor failed scans, database
+   freshness and free space; define who reviews alerts and updates dependencies.
+
+These are deployment acceptance steps. They do not claim that a production
+rollout, restore drill or every optional external integration has already run.

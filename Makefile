@@ -34,29 +34,53 @@ mise-install: ## Installs the tool versions pinned in .mise.toml (Python, Node)
 	mise trust
 	mise install
 
+.PHONY: versions versions-check versions-import check
+versions: ## Renders explicit image/action/tool pins from config/versions.yaml
+	$(PYTHON) -m scripts.versions
+	$(PYTHON) -m scripts.dependency_updates --update-lock
+	$(PYTHON) -m scripts.dependency_updates
+
+versions-check: ## Checks central versions and generated update-tool configuration
+	$(PYTHON) -m scripts.versions --check
+	$(PYTHON) -m scripts.dependency_updates --check
+
+versions-import: ## Imports reviewed Dependabot FROM pins: make versions-import FILE=path/Dockerfile
+	@test -n "$(FILE)" || { echo "FILE=path/Dockerfile is required"; exit 1; }
+	$(PYTHON) -m scripts.versions --import-file "$(FILE)"
+	$(PYTHON) -m scripts.dependency_updates --update-lock
+	$(PYTHON) -m scripts.dependency_updates
+
+check: versions-check lint test ## Runs version, lint and unit/integration checks
+
 # =============================================================================
 # Docker Commands - Environments (base + overlay, see docker-compose.*.yml)
 # =============================================================================
 # The core (Valkey, Trivy, OSV, Gitleaks, ARQ worker) always runs. Optional
 # components are Compose profiles - see the header of docker-compose.yml.
 
-COMPOSE_LOCAL = docker compose --env-file .env.local -f docker-compose.yml -f docker-compose.local.yml
-COMPOSE_PROD = docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml
+ORCHESTRATOR ?= arq
+ORCHESTRATOR_OVERLAY = $(if $(filter airflow,$(ORCHESTRATOR)),-f docker-compose.airflow.yml,)
+COMPOSE_LOCAL = docker compose --env-file .env.local -f docker-compose.yml -f docker-compose.local.yml $(ORCHESTRATOR_OVERLAY)
+COMPOSE_PROD = docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml $(ORCHESTRATOR_OVERLAY)
 LITE_PROFILES = faraday,mcp
 FULL_PROFILES = faraday,sonarqube,dependency-check,zap,mcp,reports
 
 up: up-local ## Alias for up-local
 
 up-local: ## Starts the local environment (profiles from COMPOSE_PROFILES in .env.local)
+	uv run python -m scripts.setup_env --check --output .env.local
 	$(COMPOSE_LOCAL) up -d
 
 up-lite: ## Local lite setup: core + Faraday + MCP server (runs on a laptop)
+	uv run python -m scripts.setup_env --check --output .env.local
 	COMPOSE_PROFILES=$(LITE_PROFILES) $(COMPOSE_LOCAL) up -d
 
 up-full: ## Local full setup: + SonarQube, Dependency-Check, ZAP, reports server
+	uv run python -m scripts.setup_env --check --output .env.local
 	COMPOSE_PROFILES=$(FULL_PROFILES) $(COMPOSE_LOCAL) up -d
 
 up-prod: ## Starts the production environment (profiles from COMPOSE_PROFILES in .env.prod)
+	uv run python -m scripts.setup_env --check --output .env.prod
 	$(COMPOSE_PROD) up -d
 
 down: down-local ## Alias for down-local
@@ -186,8 +210,8 @@ format: ## Formats code with Black
 	$(PYTHON) -m black scripts utils scanners
 
 lint: ## Runs linting (ruff + pylint)
-	$(PYTHON) -m ruff check scripts/ utils/ scanners/
-	PYTHONPATH=. $(PYTHON) -m pylint scripts/ utils/ scanners/
+	$(PYTHON) -m ruff check scripts/ utils/ tests/ scanners/
+	PYTHONPATH=. $(PYTHON) -m pylint scripts/ utils/ tests/ scanners/zap/scripts/
 
 deps-config: ## Generates renovate.json / .github/dependabot.yml from config/dependency-updates.yaml
 	$(PYTHON) -m scripts.dependency_updates

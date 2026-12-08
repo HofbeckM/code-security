@@ -17,7 +17,7 @@
 # page; the build fails on a mismatch.
 # =============================================================================
 
-FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS base
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS base
 
 # -----------------------------------------------------------------------------
 # Stage "tools": download, verify and unpack everything below /opt
@@ -40,8 +40,8 @@ RUN fetch-verified \
     && rm agent.tar.gz
 
 # Trivy
-ARG TRIVY_VERSION=0.72.0
-ARG TRIVY_SHA256=bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea
+ARG TRIVY_VERSION=0.76.2
+ARG TRIVY_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
 RUN fetch-verified \
         "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
         "${TRIVY_SHA256}" trivy.tar.gz \
@@ -58,8 +58,8 @@ RUN fetch-verified \
     && rm gitleaks.tar.gz
 
 # OSV-Scanner
-ARG OSV_SCANNER_VERSION=2.4.0
-ARG OSV_SCANNER_SHA256=15314940c10d26af9c6649f150b8a47c1262e8fc7e17b1d1029b0e479e8ed8a0
+ARG OSV_SCANNER_VERSION=2.7.1
+ARG OSV_SCANNER_SHA256=fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
 RUN fetch-verified \
         "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64" \
         "${OSV_SCANNER_SHA256}" /opt/bin/osv-scanner \
@@ -93,33 +93,29 @@ RUN fetch-verified \
     && unzip -q dotnet-sonarscanner.zip -d /opt/dotnet-sonarscanner \
     && rm dotnet-sonarscanner.zip
 
-# .NET SDK, 10 LTS (supported until 2028-11). It builds projects that target
-# net9.0 or older as well, so projects need not move to the new target version.
-# Microsoft publishes SHA512 checksums only; the value below is the "hash" of
-# dotnet-sdk-linux-x64.tar.gz in the official release metadata
-# (https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json,
-# release 10.0.15, SDK 10.0.404). fetch-verified accepts SHA256 or SHA512.
-ARG DOTNET_SDK_VERSION=10.0.404
-ARG DOTNET_SDK_SHA512=577d0eb17fec33d029104c5c63a1ab0accc3e28776274abef2218dbac5af18d2109b5406d26b31d76f5c245215e3ba0926a94c20246c672c41847c9e1eb1dc50
+# Current stable .NET SDK; vendor SHA512 from the official release metadata.
+# It also builds the net9.0 sample without changing its target framework.
+ARG DOTNET_SDK_VERSION=11.0.100
+ARG DOTNET_SDK_SHA512=1bec9cca2ec689b1e80245b84f2b53c9441d1aa6daccf2ceb27490768bffa95954fa585bd275def31069d874d543d9ba9e6591fe9ade2dbd9f34ec5c0fd0050c
 RUN fetch-verified \
         "https://builds.dotnet.microsoft.com/dotnet/Sdk/${DOTNET_SDK_VERSION}/dotnet-sdk-${DOTNET_SDK_VERSION}-linux-x64.tar.gz" \
         "${DOTNET_SDK_SHA512}" dotnet.tar.gz \
     && mkdir /opt/dotnet && tar -xzf dotnet.tar.gz -C /opt/dotnet \
     && rm dotnet.tar.gz
 
-# JDK 21 (Eclipse Temurin)
-ARG JDK_VERSION=21.0.13.1_2
-ARG JDK_RELEASE=jdk-21.0.13.1%2B2
-ARG JDK_SHA256=bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
+# JDK 25 LTS (Eclipse Temurin)
+ARG JDK_VERSION=25.0.5.1_2
+ARG JDK_RELEASE=jdk-25.0.5.1%2B2
+ARG JDK_SHA256=760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
 RUN fetch-verified \
-        "https://github.com/adoptium/temurin21-binaries/releases/download/${JDK_RELEASE}/OpenJDK21U-jdk_x64_linux_hotspot_${JDK_VERSION}.tar.gz" \
+        "https://github.com/adoptium/temurin25-binaries/releases/download/${JDK_RELEASE}/OpenJDK25U-jdk_x64_linux_hotspot_${JDK_VERSION}.tar.gz" \
         "${JDK_SHA256}" jdk.tar.gz \
     && mkdir /opt/jdk && tar -xzf jdk.tar.gz -C /opt/jdk --strip-components=1 \
     && rm jdk.tar.gz
 
 # Node.js LTS
-ARG NODE_VERSION=24.22.3
-ARG NODE_SHA256=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+ARG NODE_VERSION=26.14.0
+ARG NODE_SHA256=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
 RUN fetch-verified \
         "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
         "${NODE_SHA256}" node.tar.xz \
@@ -135,12 +131,12 @@ LABEL maintainer="DevSecOps Team"
 LABEL description="CI agent: Azure Pipelines agent with native scanners and SDKs"
 
 # Runtime libraries of the agent (.NET) plus the tools pipeline steps expect.
-# Python 3.12 is the interpreter of Ubuntu 24.04.
+# Python and ICU follow the signed archive of the Ubuntu LTS base.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl git jq unzip xz-utils zip \
-        libicu74 libkrb5-3 libssl3t64 zlib1g \
-        python3.12 python3.12-venv \
+        libatomic1 libicu-dev libkrb5-3 libssl3t64 zlib1g \
+        python3 python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
 # The base image ships a user with UID 1000; the agent user replaces it. The
@@ -171,7 +167,7 @@ RUN chown -R root:root /opt/azp-agent \
 # The testcenter itself (scan.py and its central scanner configuration) and its
 # Python dependencies from the hash-locked list (generated from uv.lock).
 COPY agent/requirements.lock /tmp/requirements.lock
-RUN python3.12 -m venv /opt/venv \
+RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements.lock \
     && rm /tmp/requirements.lock
 COPY scripts/ /opt/testcenter/scripts/

@@ -3,17 +3,17 @@
 # =============================================================================
 
 # Only provides the statically linked Docker client. The container controls the
-# scanners via the mounted socket of the HOST daemon and therefore needs
-# only the client - no dockerd, containerd or runc.
+# scanners in broker mode via the HOST daemon. Only the broker receives its
+# socket; the worker uses private RPC. No dockerd, containerd or runc is needed.
 # CVE reports for this tag only affect the build stage: only this one binary
 # ends up in the final image, no package of this base image.
-FROM docker:29-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
+FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
 
 # Python environment exactly per uv.lock (pyproject.toml is the source of
 # truth). uv is only needed in this stage; only the finished venv ends up in
 # the final image. Extra "scanners": pip-check-reqs and vulture for the
 # unused_deps scan.
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS python-deps
+FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS python-deps
 
 ARG UV_VERSION=0.13.10
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
@@ -29,7 +29,7 @@ RUN update-ca-certificates \
     && pip install --no-cache-dir "uv==${UV_VERSION}" \
     && uv sync --frozen --no-dev --extra scanners --no-cache
 
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 LABEL maintainer="DevSecOps Team"
 LABEL description="Pipeline orchestrator for security scans"
@@ -66,6 +66,7 @@ RUN update-ca-certificates \
         curl \
         git \
         jq \
+        libatomic1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
@@ -79,8 +80,8 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 # runtime: this keeps the scan version-stable and lets it run without network
 # access. npm ships its own trust store, so NODE_EXTRA_CA_CERTS adds the
 # corporate CAs installed above.
-ARG NODE_VERSION=22.23.4
-ARG NODE_SHA256=b8492284c76a54baf58d61668dd0e41ee0fc98adabf9503d30f05d08f55b4406
+ARG NODE_VERSION=26.14.0
+ARG NODE_SHA256=a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c
 ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
 RUN TARBALL="node-v${NODE_VERSION}-linux-x64.tar.gz" \
     && curl -fsSLo "/tmp/${TARBALL}" \
@@ -103,6 +104,14 @@ ENV PATH=/opt/venv/bin:$PATH \
 # Copy scripts
 COPY scripts/ /workspace/scripts/
 COPY utils/ /workspace/utils/
+
+# Worker and broker run unprivileged; only the broker gets the socket group.
+RUN groupadd --gid 1000 worker \
+    && useradd --uid 1000 --gid 1000 --create-home worker \
+    && mkdir -p /run/docker-broker /var/lib/docker-broker /var/lib/docker-broker-images \
+    && chown worker:worker /run/docker-broker /var/lib/docker-broker /var/lib/docker-broker-images \
+    && chmod 1777 /run/docker-broker /var/lib/docker-broker /var/lib/docker-broker-images
+USER worker
 
 # Deliberately no ENTRYPOINT: the image runs the arq-worker and ad hoc commands
 # (e.g. "docker compose run arq-worker python scripts/scan.py ..."), each with

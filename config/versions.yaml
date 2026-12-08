@@ -15,6 +15,7 @@ policy:
   python_constraint_exceptions:
     redis: '5.3.1: arq 0.28.0 requires redis<6. Do not force redis 8.2 into that dependency graph.'
 images:
+  airflow: apache/airflow:3.4.0-python3.12@sha256:818f94affc5bd7ce0be0cc04f2ace09aa8382e65190a73a08881229ff32700cb
   python: python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
   docker_cli: docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
   ubuntu: ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
@@ -89,6 +90,12 @@ arguments:
     JDK_SHA256: 760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
     NODE_VERSION: 26.14.0
     NODE_SHA256: 9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
+  deployment/airflow/Dockerfile:
+    UV_VERSION: 0.13.10
+    NODE_VERSION: 26.14.0
+    NODE_SHA256: a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c
+  deployment/faraday/Dockerfile:
+    REDIS_VERSION: 5.3.1
   deployment/pipeline/Dockerfile:
     UV_VERSION: 0.13.10
     NODE_VERSION: 26.14.0

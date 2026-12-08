@@ -270,8 +270,11 @@ def verify_image(ref):
         "https://auth.docker.io/token",
         "registry.docker.io",
     )
-    if repo.startswith("ghcr.io/"):
-        repo = repo.removeprefix("ghcr.io/")
+    parsed = urlsplit("https://" + repo)
+    if parsed.hostname == "ghcr.io":
+        if parsed.netloc != "ghcr.io" or parsed.query or parsed.fragment:
+            raise NotEligible("Invalid public GHCR reference")
+        repo = parsed.path[1:]
         registry, auth_url, service = "ghcr.io", "https://ghcr.io/token", "ghcr.io"
     else:
         if "." in repo.split("/")[0] or ":" in repo.split("/")[0]:

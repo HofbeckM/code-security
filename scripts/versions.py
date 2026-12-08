@@ -71,6 +71,7 @@ def managed_paths(root: Path, data: dict) -> set[Path]:
         *root.glob("tests/e2e/*.py"),
         *root.glob("tests/e2e/docker-compose*.yml"),
         root / ".mise.toml",
+        root / ".tool-versions",
     }
     paths.update(_safe_path(root, p) for p in data.get("arguments", {}))
     return {path for path in paths if path.is_file()}
@@ -162,6 +163,10 @@ def render(root: Path, data: dict) -> dict[Path, str]:
                 rf"(\$\{{IMAGE_PREFIX:-codeanalytics\}}/{image}:)[\w.-]+",
                 lambda m, t=tag: m[1] + t,
                 text,
+            )
+        if path.name == ".tool-versions":
+            text = "".join(
+                f"{name} {value}\n" for name, value in data["development"].items()
             )
         if path.name == ".mise.toml":
             for name, value in data["development"].items():

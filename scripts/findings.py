@@ -374,7 +374,10 @@ def _trivy_code_findings(result: dict, severity_map: dict) -> list[dict]:
                 )
             )
             dedup = text_key(
-                "trivy", rule, target, "" if category == "secret" else message
+                "trivy",
+                rule,
+                target,
+                f"line:{line}" if category == "secret" else message,
             )
             findings.append(
                 {

@@ -110,7 +110,7 @@ RUN groupadd --gid 1000 worker \
     && useradd --uid 1000 --gid 1000 --create-home worker \
     && mkdir -p /run/docker-broker /var/lib/docker-broker /var/lib/docker-broker-images \
     && chown worker:worker /run/docker-broker /var/lib/docker-broker /var/lib/docker-broker-images \
-    && chmod 0777 /run/docker-broker /var/lib/docker-broker /var/lib/docker-broker-images
+    && chmod 1777 /run/docker-broker /var/lib/docker-broker /var/lib/docker-broker-images
 USER worker
 
 # Deliberately no ENTRYPOINT: the image runs the arq-worker and ad hoc commands

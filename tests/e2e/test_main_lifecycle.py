@@ -308,7 +308,7 @@ def test_branch_sync_never_closes_or_deduplicates_another_branch(dojo, monkeypat
     main = DefectDojoTracker("e2e-branches", DefectDojoSettings(), "main")
     feature = DefectDojoTracker("e2e-branches", DefectDojoSettings(), "feature/example")
     item = {
-        "name": "Synthetic branch finding",
+        "name": "[Gitleaks] Synthetic branch finding",
         "desc": "Tool: gitleaks",
         "data": "File: app.py\nLine: 3",
         "severity": "high",

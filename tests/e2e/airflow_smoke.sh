@@ -3,6 +3,7 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && -n ${GITHUB_RUN_ID:-} ]]
 export SCANNER_UID="$(id -u)" SCANNER_GID="$(id -g)"
+export MCP_UID="$SCANNER_UID" MCP_GID="$SCANNER_GID"
 export DOCKER_GID="$(stat -c %g /var/run/docker.sock)"
 export AIRFLOW_PORT=18080 COMPOSE_PROFILES=mcp
 uv run python -m scripts.setup_env --output .env.airflow-smoke
@@ -13,7 +14,7 @@ cleanup() {
     status=$?
     if [[ $status != 0 ]]; then
         "${compose[@]}" ps -a || true
-        "${compose[@]}" logs --tail 80 airflow-init airflow-api airflow-scheduler airflow-dag-processor || true
+        "${compose[@]}" logs --tail 80 mcp-server docker-broker airflow-init airflow-api airflow-scheduler airflow-dag-processor || true
     fi
     "${compose[@]}" down --volumes --remove-orphans || true
     exit "$status"

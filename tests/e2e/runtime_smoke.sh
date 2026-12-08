@@ -18,7 +18,7 @@ export ZAP_API_KEY="$(openssl rand -hex 24)"
 export REPORTS_PASSWORD="$(openssl rand -hex 24)"
 mkdir -p secrets
 printf '%s\n' "$REPORTS_PASSWORD" | openssl passwd -6 -stdin | sed 's/^/reports:/' > secrets/reports.htpasswd
-chmod 644 secrets/reports.htpasswd
+chmod 600 secrets/reports.htpasswd
 export MCP_AUTH_TOKEN="$(openssl rand -hex 32)"
 export HOST_PROJECT_ROOT="$PWD"
 project="codeanalytics-smoke-${GITHUB_RUN_ID}"
@@ -48,6 +48,10 @@ YAML
 
 "${compose[@]}" --parallel 2 build
 "${compose[@]}" up -d --wait --wait-timeout 360
+test "$("${compose[@]}" exec -T reports-server id -u)" = "$SCANNER_UID"
+test "$SCANNER_UID" != 0
+"${compose[@]}" exec -T --user 65534:65534 reports-server \
+    sh -c 'test ! -r /etc/nginx/auth/reports.htpasswd'
 for service in faraday-worker faraday-beat arq-worker mcp-server docker-broker; do
     container=$("${compose[@]}" ps -q "$service")
     test -n "$container"

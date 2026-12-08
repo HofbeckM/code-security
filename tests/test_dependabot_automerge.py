@@ -228,11 +228,19 @@ def test_registry_auth_failure_never_follows_redirects(monkeypatch, status):
     assert get.call_args.kwargs["allow_redirects"] is False
 
 
-def test_unknown_registry_is_rejected_without_network_access(monkeypatch):
+@pytest.mark.parametrize(
+    "registry",
+    [
+        "registry.example.invalid",
+        "ghcr.io.example.invalid",
+        "untrusted-ghcr.io",
+    ],
+)
+def test_unknown_registry_is_rejected_without_network_access(monkeypatch, registry):
     get = Mock()
     monkeypatch.setattr(bot.requests, "get", get)
     with pytest.raises(bot.NotEligible, match="Unsupported registry"):
-        bot.verify_image("registry.example.invalid/scanner:1.2.3@sha256:" + "a" * 64)
+        bot.verify_image(registry + "/scanner:1.2.3@sha256:" + "a" * 64)
     get.assert_not_called()
 
 

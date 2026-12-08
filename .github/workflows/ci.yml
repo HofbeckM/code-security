@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          python-version: "3.15.2"
+          version-file: ".tool-versions"
       - name: Install dependencies (exactly as locked)
         run: uv sync --frozen --all-extras
       - name: Central version pins are in sync
@@ -45,6 +45,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       REDIS_PASSWORD: ci-dummy
+      POSTGRES_PASSWORD: ci-dummy
+      FARADAY_DB_PASSWORD: ci-dummy
+      FARADAY_PASSWORD: ci-dummy
+      ZAP_API_KEY: ci-dummy
       COMPOSE_PROFILES: faraday,sonarqube,dependency-check,zap,mcp,reports,registry,build-only,ci-agent
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,8 +56,16 @@ jobs:
           persist-credentials: false
       - run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.local.yml config -q
       - run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.prod.yml config -q
+      - name: Validate opt-in Airflow overlay
+        env:
+          AIRFLOW_DB_PASSWORD: ci-dummy
+          AIRFLOW_FERNET_KEY: ci-dummy
+          AIRFLOW_JWT_SECRET: ci-dummy
+          AIRFLOW_SESSION_SECRET: ci-dummy
+          AIRFLOW_API_PASSWORD: ci-dummy
+        run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.local.yml -f docker-compose.airflow.yml config -q
       - run: sh -n deployment/proxy/install-mcp-vhost.sh scanners/dependency-check/scripts/run-scan.sh deployment/faraday/*.sh agent/fetch-verified.sh scripts/backup.sh
-      - run: bash -n agent/start.sh tests/e2e/runtime_smoke.sh
+      - run: bash -n agent/start.sh tests/e2e/runtime_smoke.sh tests/e2e/airflow_smoke.sh
 
   images:
     name: Build image ${{ matrix.image }}
@@ -65,6 +77,7 @@ jobs:
       max-parallel: 3
       matrix:
         include:
+          - { image: airflow, context: ., dockerfile: deployment/airflow/Dockerfile }
           - { image: arq-worker, context: ., dockerfile: deployment/pipeline/Dockerfile }
           - { image: mcp-server, context: ., dockerfile: deployment/mcp/Dockerfile }
           - { image: reports-nginx, context: deployment/nginx, dockerfile: deployment/nginx/Dockerfile }

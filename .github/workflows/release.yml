@@ -24,7 +24,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   check:
@@ -61,6 +60,9 @@ jobs:
           echo "matrix={\"include\":$images]}" >> "$GITHUB_OUTPUT"
 
   publish:
+    permissions:
+      contents: read
+      packages: write
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -39,6 +39,8 @@ the maintainer should still wait for successful validation.
   finite job timeouts and concurrency cancellation. Releases remain manual.
 - Enable the dependency graph, Dependabot vulnerability/malware alerts, security
   updates, secret scanning, push protection and private vulnerability reporting.
+  Keep automatic dismissal presets disabled, including low-impact development
+  dependency alerts, so findings remain visible for review and remediation.
   Review findings; do not dismiss a real vulnerability to pass a gate.
 - CodeQL configuration lives in `.github/workflows/codeql.yml`, with Python and
   Actions analysis. Keep CodeQL default setup disabled to avoid duplicate scans.
@@ -51,7 +53,7 @@ Security results: <https://github.com/HofbeckM/code-security/security>.
 
 ## Cost controls
 
-The account's billing budgets were checked on 2026-12-01: Actions, Packages,
+The account's billing budgets were checked on 2026-12-08: Actions, Packages,
 Codespaces, Git LFS and AI credits each had a zero-dollar limit with paid usage
 blocked. Keep those controls in place, avoid larger paid runners and paid
 subscriptions, and review billing after changing visibility or account plans.

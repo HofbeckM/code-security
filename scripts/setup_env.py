@@ -32,10 +32,12 @@ def validate(path: Path) -> None:
             )
 
 
-def write_new(path: Path, content: str, mode: int = 0o600) -> None:
+def write_new(path: Path, content: str) -> None:
     """Refuse existing paths, including symlinks."""
     fd = os.open(
-        path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), mode
+        path,
+        os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
     )
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(content)
@@ -56,7 +58,7 @@ def create(path: Path, directory: Path) -> None:
         capture_output=True,
         check=True,
     ).stdout.strip()
-    write_new(directory / "reports.htpasswd", f"reports:{hashed}\n", 0o644)
+    write_new(directory / "reports.htpasswd", f"reports:{hashed}\n")
     write_new(
         directory / "reports-login.txt", f"Username: reports\nPassword: {password}\n"
     )
@@ -72,6 +74,13 @@ def create(path: Path, directory: Path) -> None:
         secrets.token_bytes(32)
     ).decode()
     generated["MCP_AUTH_TOKEN"] = secrets.token_hex(32)
+    uid = getattr(os, "getuid", lambda: 1000)()
+    gid = getattr(os, "getgid", lambda: 1000)()
+    if uid != 0:
+        for key in ("SCANNER_UID", "MCP_UID"):
+            generated[key] = str(uid)
+        for key in ("SCANNER_GID", "MCP_GID"):
+            generated[key] = str(gid)
     generated["REPORTS_HTPASSWD_FILE"] = str((directory / "reports.htpasswd").resolve())
     lines = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
     content = (
@@ -98,10 +107,7 @@ def main() -> None:
         validate(args.output)
     else:
         create(args.output, args.secrets_dir)
-        print(
-            f"Created {args.output}; reports login: "
-            f"{args.secrets_dir}/reports-login.txt"
-        )
+        print("Credential files created; see docs/setup-security.md for access.")
 
 
 if __name__ == "__main__":

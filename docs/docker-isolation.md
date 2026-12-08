@@ -83,3 +83,15 @@ prerequisites and existing data ownership before rollout; CI is disposable.
 Docker references: [volume subdirectories](https://docs.docker.com/engine/storage/volumes/),
 [Engine 26 support](https://docs.docker.com/engine/release-notes/26.0/),
 [daemon security](https://docs.docker.com/engine/security/).
+
+## Disk budget and alerting
+
+The default broker policy permits 3 concurrent operations and image archives up
+to 2 GiB each: reserve **6 GiB** for simultaneous image exports alone. Also reserve
+space for scanner caches, Docker layers, report retention and Sonar snapshots
+(up to 128 MiB per concurrent snapshot). Monitor the Docker data filesystem and
+the `docker_broker_images` volume; alert before free space falls below that export
+budget plus the host's normal operating margin. For a smaller host reduce
+`max_concurrent` / `max_image_bytes` in `config/docker-broker.yaml`. Cleanup runs
+after each export, including failures; disk exhaustion must fail the scan, never
+be interpreted as a clean result. Do not remove active archive files manually.

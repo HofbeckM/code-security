@@ -33,8 +33,10 @@ so that nobody has to rediscover them.
   snippets are omitted from those exports. Misconfiguration scanning still needs
   to be enabled explicitly in Trivy; license and crypto results are not normalized.
 - **Secret identity.** Identical Trivy secret rules in the same file are separated
-  by report order without storing a secret or its hash. Removing an earlier,
-  indistinguishable occurrence can transfer its stable key to the remaining one.
+  by line number without storing a secret or its hash. Removing an earlier
+  occurrence without moving the remaining lines no longer changes their keys.
+  Moving lines can still close/reopen a ticket; duplicate matches on the same
+  line remain numbered. Old line-free Trivy secret keys are replaced once.
 
 ## Pipelines and SonarQube
 

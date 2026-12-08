@@ -6,7 +6,7 @@ dependencies: `config/dependency-updates.yaml`. The tool configurations are
 
 | `tool` | Generated | Who updates what |
 |---|---|---|
-| `both` (default) | `renovate.json` and `.github/dependabot.yml` | Dependabot: uv, `FROM` lines in `deployment/*`, `scanners/*` and `agent/`, GitHub Actions. Renovate: Compose image tags and digests (including `tests/e2e/`), agent binary downloads |
+| `both` (default) | `renovate.json` and `.github/dependabot.yml` | Dependabot: uv, Airflow pip lock, Dockerfiles, Compose images including `tests/e2e/`, GitHub Actions. Renovate: embedded image pins, copied workflow templates, agent binary downloads |
 | `renovate` | `renovate.json` | Renovate updates everything |
 | `dependabot` | `.github/dependabot.yml` | Dependabot updates what it supports; the generator lists the rest as **not updated automatically** |
 | `none` | neither (existing files are removed) | no automation |
@@ -24,10 +24,9 @@ fails the build. A repository that does not want the check removes that one step
 
 Every area in the control file has exactly one owner. With `both`, Renovate
 enables only the managers of its own areas and disables the shared `dockerfile`
-manager for the paths Dependabot owns (`deployment/*`, `scanners/*`, `agent/`). Third-party
-images referenced directly in the Compose files and the binary downloads in `agent/Dockerfile`
-are covered by Renovate alone; with `dependabot` they are reported as
-not updated automatically.
+manager for the paths Dependabot owns (`deployment/*`, `scanners/*`, `agent/`). Dependabot also owns third-party Compose images. Only embedded references, copied
+workflow templates and agent binary downloads remain with Renovate; these areas
+need the optional Renovate app or manual maintenance.
 
 ## Tool downloads of the agent image and their checksums
 
@@ -115,4 +114,62 @@ checksums, action commits and local toolchain versions. See
 [config/README.md](../config/README.md) for rendering and importing a reviewed
 Dependabot Dockerfile change. Dockerfiles keep explicit tag-and-digest FROM
 lines; the agent base is now covered by Dependabot too. A stale central
-inventory deliberately fails CI until the maintainer imports the reviewed pin.
+inventory fails CI until the pin is imported. The Dependabot controller performs
+that synchronization for eligible automatic updates; manual updates use
+`python -m scripts.versions --import-file <Dockerfile>`.
+
+
+## Automatic dependency merges
+
+`config/dependency-updates.yaml` also controls `automerge.enabled` and the complete
+required-check list. `.github/workflows/dependabot-automerge.yml` runs trusted
+**default-branch code**, including on `pull_request_target` and `workflow_run`.
+It never checks out or executes proposed PR code with its write token. No extra
+PAT, paid runner or external bot service is required. The job skips private
+repositories and is bounded to ten minutes, with serial execution.
+
+The controller accepts only genuine same-repository Dependabot PRs to the default
+branch and a bounded diff of existing dependency declarations, locks, Docker
+image pins and Action SHAs. Docker Hub tag/digest pairs and upstream Action
+release commits are verified independently. It imports the changed pins into the
+central manifest, renders all references and `.tool-versions` (the CI Python/uv versions), and exports the
+agent lock from `uv.lock`. Airflow requirements are resolved with hashes and
+`--no-build`, without inherited service credentials; Airflow core must match the
+reviewed image. Arbitrary code changes, new sources, symlinks, major upgrades,
+downgrades, preview releases and image variant changes require manual review.
+
+If synchronization changes files, GitHub creates a signed bot commit with an
+expected-head lease. The controller explicitly dispatches CI, Integration and
+CodeQL because a push made with `GITHUB_TOKEN` does not automatically start new
+workflow runs. It waits for **all 21 named checks**, including the Airflow runtime
+test, on that resulting commit from the expected GitHub apps. Only then does it
+submit a review bound to the exact SHA and request a squash merge with that same
+SHA. Workflow files are left to Dependabot: if an Action update leaves inconsistent
+workflow references, the controller stops for manual repair because `GITHUB_TOKEN`
+cannot author workflow-file changes. GitHub's branch rules still decide whether the merge is permitted. No bypass
+actor or direct default-branch push is used. A changed head or base stops the merge.
+
+Repository setup, performed after this implementation passes CI:
+
+1. Keep signed commits, stale-review dismissal, one required review, force-push
+   and deletion protection. Require the complete checks above and an up-to-date
+   branch. Enable conversation resolution.
+2. Remove the blanket **Restrict updates** rule, which otherwise blocks every PR
+   merge without a bypass. The owner may use a user-specific `HofbeckM` bypass in
+   **For pull requests only** mode to merge without an external approval. Other
+   actors retain the required review/checks; do not add an Actions-app bypass.
+3. Keep **Require approval of the most recent reviewable push** disabled: the
+   automation submits its own synchronization commit. Ordinary authored PRs still
+   require another reviewer; the controller accepts dependency-only bot PRs.
+4. Allow Actions to create/approve pull requests while keeping the default token
+   read-only. Only the trusted maintenance job declares write permissions.
+5. Enable repository auto-merge for optional manual use. This controller requests
+   a merge only after its complete checks have passed; it never waives them.
+
+These are required settings, not claims that a source-file commit applies them.
+Until saved and verified on GitHub, automatic merging is not active. The first
+real bot update must be checked through normalization, CI and merge to confirm
+repository-specific permissions and rules. Failed checks leave the PR open.
+Large updates, native binary downloads/checksums and optional Renovate areas
+remain explicit maintenance tasks. Passing automation cannot guarantee that no
+future vulnerability or compatibility issue will appear.

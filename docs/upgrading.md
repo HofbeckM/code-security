@@ -35,8 +35,12 @@ Do not use `make down-clean` during an upgrade.
 
 Obsolete 5.22 patches are removed. A validated entrypoint hook refreshes Redis
 credentials for the server and explicit commands. Exactly one `faraday-beat`
-scheduler runs alongside the worker. The old Redis client downgrade is removed;
-the pinned upstream image supplies its tested client dependencies.
+scheduler runs alongside the worker. The pinned upstream image was inspected: it contains Celery 5.4.0, Kombu 5.4.2
+and redis-py 7.1.0, outside Celery's `redis<6` extra constraint. The wrapper
+installs redis-py **5.3.1** into `/src/.venv`; its build prints all three versions
+and refuses redis-py >=6. This repairs a measured dependency incompatibility;
+it does not prove that redis-py caused every previous CLOSE_WAIT leak. The
+worker watchdog remains enabled.
 
 ## Verification
 

@@ -11,19 +11,26 @@ currently limited to collaborators in the repository's General settings.
 Only explicitly authorized collaborators can push to its branches. Publishing a
 commit in a fork does not change this repository. Protect the default branch
 with pull requests, signed commits, a required review and restrictions against
-deletion and force pushes. Keep automatic merging disabled. CODEOWNERS routes
+deletion and force pushes. The guarded dependency automation is described in
+[dependency-updates.md](dependency-updates.md#automatic-dependency-merges); enable
+it only with its required checks and rules. CODEOWNERS routes
 reviews to the owner; it grants no access and is not an approval by itself.
 
-An owner who authors a pull request cannot approve their own review. Retain the
-review requirement and use another trusted reviewer rather than bypassing it.
-Do not grant write access merely to make a check green.
+The maintainer requests a user-specific `HofbeckM` bypass in **For pull requests
+only** mode. This lets the owner merge their own PR without another approval,
+while direct command-line updates still follow the rules. Other actors keep the
+required review and checks. Do not grant the Actions app a blanket bypass.
+The dependency controller verifies all required checks itself and uses ordinary
+server-enforced merges. An owner bypass can override failing checks as well;
+the maintainer should still wait for successful validation.
 
 ## Actions and security
 
 - Require approval for all external contributors' workflow runs.
-- Keep the default workflow token read-only and disable workflow-created or
-  workflow-approved pull requests. Individual jobs declare the minimum rights
-  they need, such as uploading CodeQL findings.
+- Keep the default workflow token read-only. Enable workflow-created/approved
+  pull requests for the trusted dependency controller, whose job alone declares
+  content/PR/Actions writes. Other jobs declare only their required rights,
+  such as uploading CodeQL findings.
 - Allow GitHub-owned actions and only the explicitly used `astral-sh/setup-uv`
   and Docker build actions. Workflow files pin every external action to a full
   commit SHA. Enable the account's SHA-only action policy after these workflows

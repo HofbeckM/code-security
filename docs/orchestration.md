@@ -20,7 +20,9 @@ the `arq-inactive` profile. Returning to ARQ requires stopping the Airflow stack
 first; persistent Airflow metadata/logs are retained.
 
 The Airflow 3.4.0 Python 3.12 base has a literal tag and digest in its Dockerfile
-and `config/versions.yaml`. Its vendor environment is independently hash-locked
+and `config/versions.yaml`. Its runtime is installed in a clean virtual environment,
+so optional providers preinstalled in the base image cannot introduce dependency
+conflicts. The environment is independently hash-locked
 in `deployment/airflow/requirements.txt`, generated from `requirements.in`:
 
 ```sh
@@ -31,6 +33,8 @@ uv pip compile --python-version 3.12 --generate-hashes --no-emit-index-url \
 Dependabot owns that pip directory. Keep image/core versions aligned when
 updating the lock. The scanner environment still comes from the main `uv.lock`;
 Airflow cannot silently change ARQ's Redis constraints or the scanner SDKs.
+The image build runs `uv pip check` against the Airflow environment and fails on
+inconsistent requirements.
 
 ## Services and access
 

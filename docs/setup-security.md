@@ -34,10 +34,20 @@ nginx itself requires HTTP Basic authentication for reports, directory indexes
 and errors. Only the exact `/health` endpoint is public and returns a fixed
 string. `REPORTS_HTPASSWD_FILE` points to the generated hash file; a missing file
 fails the bind mount instead of silently creating a directory. The generated
-login is in `secrets/reports-login.txt`. The hash file must be readable by the
-nginx container user (0644 is sufficient for its generated high-entropy password).
-The plaintext login remains 0600. The optional profile must not be enabled until
-the credential file exists.
+login is in `secrets/reports-login.txt`. The hash, plaintext login and environment
+file are all **0600**; the credentials directory is **0700**. nginx runs as
+`SCANNER_UID:SCANNER_GID`, matching the deployment user, with only its temporary
+cache writable. The generator records a non-root caller's UID/GID automatically.
+Initialize as that deployment user. If root created existing files, assign their
+ownership to the configured non-root deployment account and keep mode 0600;
+do not make the hash world-readable. For older setups, change the existing hash
+file from 0644 to 0600 before restarting the reports profile. Windows operators
+must also restrict the host files through their filesystem ACLs. The optional
+profile must not be enabled until the credential file exists.
+
+Setup prints a constant completion message; it never prints credentials or their
+custom storage paths. CodeQL's earlier log warning referred to a path expression,
+not a printed password. No alert is dismissed or suppressed by this change.
 
 Local ports default to `127.0.0.1`. Existing `LOCAL_BIND_ADDRESS` is an explicit
 operator override; setting it to `0.0.0.0` broadens exposure. Production access

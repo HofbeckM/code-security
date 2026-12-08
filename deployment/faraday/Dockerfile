@@ -5,6 +5,13 @@ FROM faradaysec/faraday:5.26.0@sha256:1908fae8881332baaf888359db5e0f790829476ecf
 
 USER root
 
+# The pinned upstream image contains Celery 5.4.0 / Kombu 5.4.2 but redis-py
+# 7.1.0; Celery's redis extra requires redis<6. Restore that compatibility
+# explicitly rather than attributing the old CLOSE_WAIT symptom to an unproven cause.
+ARG REDIS_VERSION=5.3.1
+RUN /usr/local/bin/python -m pip --python /src/.venv install --no-cache-dir "redis==${REDIS_VERSION}" \
+    && python -c "from importlib.metadata import version; print({p: version(p) for p in ('redis', 'kombu', 'celery')}); assert int(version('redis').split('.')[0]) < 6"
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade libbrotli1 \
     && rm -rf /var/lib/apt/lists/*

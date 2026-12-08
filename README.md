@@ -182,7 +182,7 @@ Variables named in `token_env` must be added to the `arq-worker` and
 | `FARADAY_PASSWORD` / `FARADAY_API_KEY` | Faraday access (`FARADAY_CONTAINER_URL` for an external server) |
 | `GITHUB_ISSUES_TOKEN`, `GITHUB_API_URL` | GitHub Issues tracker |
 | `DEFECTDOJO_URL`, `DEFECTDOJO_API_KEY` | DefectDojo tracker |
-| `DEFECTDOJO_READ_API_KEY` | local option for `--ci-pr`: key to read accepted risks. The open source edition has no real read-only role, so pipelines use `--accepted-keys-file` instead ([docs/ci-mode.md](docs/ci-mode.md)) |
+| `DEFECTDOJO_READ_API_KEY` | local option for GET-only accepted-risk/IDE reads; a client restriction does not make the API token read-only. Prefer `--accepted-keys-file` in PR pipelines ([branch integration](docs/defectdojo-integration.md)) |
 | `SCAN_EXECUTOR` | `docker` (default) or `native` (scanners from `PATH`) |
 | `SARIF_EXCLUDED_TOOLS` | tools left out of `merged.sarif` (default: same as `MCP_EXCLUDED_TOOLS`; `none` shows all) |
 | `SCANNER_UID` / `SCANNER_GID` | user of the unprivileged scanner containers (owner of `reports/`) |
@@ -221,10 +221,11 @@ Use a private `github_repository` to collect the tickets of public projects.
 It respects GitHub's rate limits (`request_delay_seconds`, `Retry-After`).
 
 **DefectDojo** needs `DEFECTDOJO_URL` and an API v2 key of a user who may
-create products in the configured product type. CodeAnalytics creates
-product type, product, engagement and a test "CodeAnalytics" on the first
-sync and maintains the findings itself, independent of DefectDojo's
-deduplication settings.
+create products in the configured product type. CodeAnalytics creates the
+product type/product and branch-scoped engagement/test on the first sync.
+Engagement-level deduplication keeps findings of different branches separate;
+the sync engine manages closing and reopening within that branch. Existing
+unscoped history is preserved. See [migration and access boundaries](docs/defectdojo-integration.md).
 
 **Faraday** additionally migrates single-tool CVE tickets to incident tickets
 and keeps tickets when only the line number of a finding changes.
@@ -253,10 +254,12 @@ Inside Docker use `docker exec arq_worker python scripts/scan.py ...`; the
 Exit codes: `0` ok, `1` scan or ticket sync failed, `2` quality gate failed
 (with `--fail-on-gate`).
 
-**Schedules:** the ARQ worker registers one cron job per enabled repository
+**Schedules:** ARQ and the optional Airflow DAG factory schedule enabled repositories
 (5-field cron, UTC): `schedule` on the repository, else
 `schedule.custom_schedules.<key>`, else `schedule.default`. After changing
-schedules or `enabled`, restart the worker (or MCP `restart_worker`). Every
+schedules or `enabled`, restart the selected orchestrator services. MCP
+`restart_worker` applies to ARQ; Airflow maintenance uses the documented Compose
+commands in [orchestration.md](docs/orchestration.md). Every
 run (cron, queue, MCP) is recorded with status, commit, ticket statistics,
 quality gate and log under `data/scan_runs/`.
 
@@ -330,8 +333,11 @@ cloning and without a long-running stack.
 
 Cost note: the pipeline templates use the minutes of the project that runs them (hosted
 runners) or no minutes at all (self-hosted pool). The agent runs on your own hardware.
-This repository itself adds no automatically triggered workflow for them and does not build
-the agent image in its CI.
+This repository validates the application and checksum-verified agent images in
+its own pull request CI, without registering an Azure agent or publishing images.
+Standard GitHub-hosted runners are free for this public repository; account
+budgets block paid usage. Template execution in a private project needs its own
+cost review. See [repository settings](docs/repository-settings.md).
 
 Before the first `docker compose up`, create `data/`, `repos/` and `reports/` as your own
 user (`mkdir -p data repos reports`). If Docker creates them, they belong to root and the

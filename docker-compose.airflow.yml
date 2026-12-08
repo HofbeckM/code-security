@@ -1,0 +1,130 @@
+# Opt-in overlay; select with `make ORCHESTRATOR=airflow up-local`.
+# ARQ is excluded to avoid duplicate schedules. No service gets a Docker socket.
+x-airflow: &airflow
+  build:
+    context: .
+    dockerfile: deployment/airflow/Dockerfile
+    args:
+      RUNTIME_UID: ${SCANNER_UID:-1000}
+  image: ${IMAGE_PREFIX:-codeanalytics}/airflow:${IMAGE_TAG:-latest}
+  user: "${SCANNER_UID:-1000}:0"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 512
+  mem_limit: ${AIRFLOW_MEMORY_LIMIT:-2g}
+  cpus: ${AIRFLOW_CPUS:-2}
+  tmpfs: ["/tmp:size=512m,mode=1777"]
+  restart: unless-stopped
+  environment: &airflow-environment
+    AIRFLOW_HOME: /opt/airflow
+    AIRFLOW_CONFIG: /tmp/airflow.cfg
+    AIRFLOW__FAB__CONFIG_FILE: /tmp/webserver_config.py
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__PARALLELISM: ${AIRFLOW_PARALLELISM:-3}
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}@airflow-db/airflow
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?Set AIRFLOW_FERNET_KEY}
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?Set AIRFLOW_JWT_SECRET}
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW_SESSION_SECRET:?Set AIRFLOW_SESSION_SECRET}
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api:8080/execution/
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    AIRFLOW__LOGGING__BASE_LOG_FOLDER: /opt/airflow/logs
+    PYTHONPATH: /workspace
+    PYTHONDONTWRITEBYTECODE: "1"
+    SCAN_EXECUTOR: broker
+    SONAR_HOST_URL: ${SONAR_HOST_URL:-http://sonarqube:9000}
+    SONAR_TOKEN: ${SONAR_TOKEN:-}
+    FARADAY_URL: ${FARADAY_CONTAINER_URL:-http://faraday_server:5985}
+    FARADAY_USER: ${FARADAY_USER:-faraday}
+    FARADAY_PASSWORD: ${FARADAY_PASSWORD:?Set FARADAY_PASSWORD}
+    FARADAY_API_KEY: ${FARADAY_API_KEY:-}
+    DEFECTDOJO_URL: ${DEFECTDOJO_URL:-}
+    DEFECTDOJO_API_KEY: ${DEFECTDOJO_API_KEY:-}
+    GITHUB_ISSUES_TOKEN: ${GITHUB_ISSUES_TOKEN:-}
+    AZURE_DEVOPS_PAT: ${AZURE_DEVOPS_PAT:-}
+    GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+    GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+    GIT_USERNAME: ${GIT_USERNAME:-}
+    GIT_TOKEN: ${GIT_TOKEN:-}
+  volumes:
+    - ./config:/workspace/config:ro
+    - ./repos:/workspace/repos
+    - ./reports:/workspace/reports
+    - ./data:/workspace/data
+    - docker_broker_socket:/run/docker-broker:ro
+    - airflow_logs:/opt/airflow/logs
+  networks: [devsecops-net]
+  depends_on:
+    airflow-init:
+      condition: service_completed_successfully
+    docker-broker:
+      condition: service_healthy
+
+services:
+  arq-worker:
+    profiles: [arq-inactive]
+
+  airflow-db:
+    image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_DB: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD}
+    volumes: [airflow_db:/var/lib/postgresql]
+    networks: [devsecops-net]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, pg_isready, -U, airflow]
+      interval: 5s
+      retries: 10
+
+  airflow-init:
+    <<: *airflow
+    restart: "no"
+    command: [python, /opt/airflow/bootstrap.py]
+    environment:
+      <<: *airflow-environment
+      AIRFLOW_API_USER: ${AIRFLOW_API_USER:-codeanalytics}
+      AIRFLOW_API_PASSWORD: ${AIRFLOW_API_PASSWORD:?Set AIRFLOW_API_PASSWORD}
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+
+  airflow-api:
+    <<: *airflow
+    command: [api-server]
+    ports: ["127.0.0.1:${AIRFLOW_PORT:-8080}:8080"]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v2/monitor/health', timeout=3)"]
+      interval: 15s
+      retries: 20
+      start_period: 60s
+
+  airflow-scheduler:
+    <<: *airflow
+    command: [scheduler]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8974/health', timeout=3)"]
+      interval: 15s
+      retries: 10
+
+  airflow-dag-processor:
+    <<: *airflow
+    command: [dag-processor]
+    healthcheck:
+      test: [CMD-SHELL, 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      retries: 10
+
+  mcp-server:
+    environment:
+      MCP_SCAN_EXECUTOR: airflow
+      AIRFLOW_API_URL: http://airflow-api:8080
+      AIRFLOW_API_USER: ${AIRFLOW_API_USER:-codeanalytics}
+      AIRFLOW_API_PASSWORD: ${AIRFLOW_API_PASSWORD:?Set AIRFLOW_API_PASSWORD}
+
+volumes:
+  airflow_db:
+  airflow_logs:

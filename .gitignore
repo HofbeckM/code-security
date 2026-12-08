@@ -137,3 +137,9 @@ defectdojo-backups/
 # Disposable CI self-scan workspace
 .runtime-source/
 .runtime-smoke.yaml
+
+# Locally generated credentials for the reports service.
+/secrets/
+
+/secrets-*/
+/.ci-secrets/

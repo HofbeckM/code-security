@@ -70,8 +70,7 @@ services:
   zap:
     restart: always
     mem_limit: ${ZAP_MEMORY_LIMIT:-1g}
-    ports:
-      - "127.0.0.1:${ZAP_PORT:-8090}:8080"
+    # ZAP API remains on container loopback; no host API port.
 
   arq-worker:
     restart: always

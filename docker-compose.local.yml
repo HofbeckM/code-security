@@ -53,8 +53,7 @@ services:
 
   zap:
     restart: unless-stopped
-    ports:
-      - "${LOCAL_BIND_ADDRESS:-127.0.0.1}:${ZAP_PORT:-8090}:8080"
+    # The API is container-loopback only; broker exec is the authorized caller.
 
   registry:
     restart: unless-stopped

@@ -38,7 +38,7 @@ tools keep their own licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.
 | Scanners | Trivy (file system + all container images referenced by Dockerfiles, Compose and Kubernetes manifests), OSV-Scanner, OWASP Dependency-Check, Gitleaks, SonarQube, unused dependencies/dead code (pip-check-reqs, vulture, depcheck), OWASP ZAP against configured deployments |
 | Ticket trackers | Faraday, GitHub Issues, DefectDojo - per repository, combinable |
 | Ticket lifecycle | dedup keys, auto-close when fixed, reopen when back, re-check flag for manually closed findings still reported, accepted risks never touched, one ticket per CVE incident across Trivy/OSV/Dependency-Check, line moves keep the ticket (Faraday) |
-| Automation | cron schedule per repository (ARQ worker), job queue, run history with logs |
+| Automation | central cron schedules (ARQ or opt-in Airflow), job dispatch, run history with logs |
 | Quality | quality gates per repository (`--fail-on-gate`), Teams/Slack notifications |
 | AI | MCP server with personal tokens, roles, audit log; SonarQube findings hidden from AI by default |
 | Security | secrets redacted everywhere, non-root containers where possible, no public GitHub issues for vulnerabilities by default |
@@ -52,10 +52,11 @@ Faraday and the MCP server - about 3 GB RAM.
 git clone <this repository> codeanalytics && cd codeanalytics
 
 # 1. Environment
-cp .env.example .env.local
-#    set at least REDIS_PASSWORD, FARADAY_PASSWORD, FARADAY_DB_PASSWORD and a
-#    Git token (GITHUB_TOKEN / AZURE_DEVOPS_PAT / GITLAB_TOKEN / GIT_TOKEN)
-#    MCP bootstrap token (>= 32 characters): MCP_AUTH_TOKEN=$(openssl rand -hex 32)
+uv sync --frozen --all-extras
+uv run python -m scripts.setup_env --output .env.local
+#    add a Git token for private sources if needed
+#    (GITHUB_TOKEN / AZURE_DEVOPS_PAT / GITLAB_TOKEN / GIT_TOKEN)
+#    passwords and the MCP bootstrap token were generated above
 
 # 2. Repositories: edit config/repositories.yaml (examples inside), e.g.
 #      my_app:
@@ -77,6 +78,11 @@ On first start Faraday needs a minute to initialize its database.
 
 ## Components and setups
 
+ARQ is the default orchestrator. Use `make ORCHESTRATOR=airflow up-local`
+for the optional [Airflow stack](docs/orchestration.md). See
+[credential/report/ZAP setup](docs/setup-security.md) and
+[DefectDojo branches, pipelines and IDEs](docs/defectdojo-integration.md).
+
 The core always runs; everything else is a Docker Compose profile.
 
 | Service | Profile | Purpose |
@@ -90,7 +96,7 @@ The core always runs; everything else is a Docker Compose profile.
 | `dependency-check` | `dependency-check` | OWASP Dependency-Check (NVD) |
 | `zap` | `zap` | OWASP ZAP daemon for DAST |
 | `mcp-server` | `mcp` | MCP server |
-| `reports-server` | `reports` | nginx serving raw reports |
+| `reports-server` | `reports` | nginx serving raw reports with its own authentication |
 | `registry` | `registry` | local container registry |
 
 | Setup | `COMPOSE_PROFILES` | RAM |
@@ -113,6 +119,7 @@ make down-local / make down-prod / make status / make logs
 | --- | --- |
 | `docker-compose.yml` | services, images, environment, volumes, health checks - no ports/restart policies |
 | `docker-compose.local.yml` | port mappings, `restart: unless-stopped` |
+| `docker-compose.airflow.yml` | opt-in Airflow alternative; replaces ARQ schedules and MCP dispatch |
 | `docker-compose.prod.yml` | `restart: always`, memory limits, ports on `127.0.0.1` only, fixed subnet (`DEVSECOPS_SUBNET`) |
 
 Host-specific settings (e.g. `build.network: host` behind a TLS-inspecting
@@ -122,7 +129,7 @@ proxy, `SONAR_CORE_SERVERBASEURL`) belong in an extra overlay such as
 
 ## Configuration
 
-Two files:
+Runtime settings and credentials:
 
 - **`.env.local` / `.env.prod`** (from [.env.example](.env.example)) - secrets,
   URLs, profiles, image names. Git-ignored.
@@ -196,7 +203,7 @@ server reads and changes.
 
 | | Faraday | GitHub Issues | DefectDojo |
 | --- | --- | --- | --- |
-| One ticket store per | repository (workspace) | repository (issues of `github_repository`, default: the scanned repo) | repository (product) |
+| One ticket store per | repository (workspace) | repository (issues of `github_repository`, default: the scanned repo) | application product; branch-scoped engagement/test |
 | Recognition | dedup key in the description | label `codeanalytics` + hidden marker | `unique_id_from_tool` |
 | Fixed | closed, resolution `auto-closed: ...` | closed as *completed*, label `codeanalytics: auto-closed` | inactive + mitigated, tag `codeanalytics-auto-closed` |
 | Accepted risk | status `risk-accepted` | closed as *not planned* | risk accepted / false positive / out of scope |

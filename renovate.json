@@ -14,7 +14,6 @@
   ],
   "enabledManagers": [
     "custom.regex",
-    "docker-compose",
     "github-actions"
   ],
   "github-actions": {

@@ -17,6 +17,9 @@ All notable changes to this project are documented here. The format follows
 - Guarded Dependabot maintenance: central pin/lock synchronization, all-check
   validation on the resulting SHA, and dependency-only reviews/merges subject to
   server branch rules. Activation requires the documented repository settings.
+- CodeQL follow-up: owner-only permissions for every generated credential file,
+  a reports process matching the file owner, and constant setup output without
+  credential paths. Runtime checks reject hash access by an unrelated UID.
 - Opt-in Airflow 3.4 orchestration with FAB authentication, separate hash-locked
   dependencies, central UTC schedules and MCP dispatch; ARQ remains the default.
 - Branch-isolated DefectDojo engagements/tests, commit/build metadata in the

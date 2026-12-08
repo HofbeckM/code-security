@@ -732,6 +732,14 @@ services:
       context: ./deployment/nginx
     image: ${IMAGE_PREFIX:-codeanalytics}/reports-nginx:${IMAGE_TAG:-latest}
     container_name: reports_server
+    # Match the deployment user so the password hash can remain owner-only.
+    user: "${SCANNER_UID:-1000}:${SCANNER_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=32m,mode=1777,noexec,nosuid
+      - /var/cache/nginx:size=32m,uid=${SCANNER_UID:-1000},gid=${SCANNER_GID:-1000},mode=0700,noexec,nosuid
     volumes:
       - ./reports:/usr/share/nginx/html:ro
       - ./deployment/nginx/reports.conf:/etc/nginx/conf.d/default.conf:ro

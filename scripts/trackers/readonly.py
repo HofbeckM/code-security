@@ -3,8 +3,9 @@ Read-only DefectDojo access for pull request runs.
 
 A pull request run must never change the ticket store. It only needs to know
 which findings are risk-accepted so that the quality gate does not count
-them. The key used here belongs to a reader account (DEFECTDOJO_READ_API_KEY)
-and the client additionally refuses every request that is not a GET.
+them. DEFECTDOJO_READ_API_KEY should use a least-privileged product account.
+This client refuses every non-GET request, but cannot restrict the token's
+server-side rights. Prefer accepted-key artifacts for untrusted PR jobs.
 """
 
 import os

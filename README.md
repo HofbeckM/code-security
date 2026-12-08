@@ -563,7 +563,8 @@ Dependabot opens updates for its configured Python, Docker and Actions areas.
 In this repository, the trusted default-branch maintenance workflow can
 normalize central pins and merge stable minor, patch and digest updates only
 after **all 21 required checks pass on the exact commit**. It validates bot
-identity, dependency-only changes and upstream references. Failed checks leave
+identity, dependency-only changes and public Docker Hub/GHCR references, without
+sending workflow credentials to registries. Failed checks leave
 the PR open. Required repository permissions/rules and the first real update
 must be verified as described in [automatic dependency merges](docs/dependency-updates.md#automatic-dependency-merges).
 

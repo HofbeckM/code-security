@@ -61,7 +61,8 @@ jobs:
         run: |
           python3 -m venv .venv
           .venv/bin/pip install --require-hashes --no-deps -r agent/requirements.lock
-          docker compose --env-file .env.example up -d trivy osv-scanner gitleaks
+          .venv/bin/python -m scripts.setup_env --output .env.ci --secrets-dir .ci-secrets
+          docker compose --env-file .env.ci up -d trivy osv-scanner gitleaks
       # A step before the scan writes the secrets to a private file; the scan step
       # has no secret in its environment.
       - name: Hand over secrets as a file
@@ -84,6 +85,8 @@ jobs:
         env:
           SCAN_EXECUTOR: docker
           DEFECTDOJO_URL: https://<defectdojo-host>
+          SCAN_COMMIT_SHA: ${{ github.sha }}
+          SCAN_BUILD_ID: ${{ github.run_id }}
       - name: Upload SARIF
         if: ${{ !cancelled() }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -101,7 +104,7 @@ jobs:
       - name: Stop the scanner containers
         if: ${{ always() }}
         working-directory: testcenter
-        run: docker compose --env-file .env.example down
+        run: docker compose --env-file .env.ci down
 
   # Never `pull_request_target`: it would run with write rights and secrets on the
   # code of the pull request.
@@ -139,7 +142,8 @@ jobs:
         run: |
           python3 -m venv .venv
           .venv/bin/pip install --require-hashes --no-deps -r agent/requirements.lock
-          docker compose --env-file .env.example up -d trivy osv-scanner gitleaks
+          .venv/bin/python -m scripts.setup_env --output .env.ci --secrets-dir .ci-secrets
+          docker compose --env-file .env.ci up -d trivy osv-scanner gitleaks
       - name: Fetch the accepted risks of the last main run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -168,4 +172,4 @@ jobs:
       - name: Stop the scanner containers
         if: ${{ always() }}
         working-directory: testcenter
-        run: docker compose --env-file .env.example down
+        run: docker compose --env-file .env.ci down

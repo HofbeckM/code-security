@@ -1,8 +1,6 @@
 name: Dependabot maintenance
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
   workflow_run:
     workflows: [CI, Integration, CodeQL]
     types: [completed]
@@ -19,7 +17,7 @@ concurrency:
 
 jobs:
   maintain:
-    if: github.repository == 'HofbeckM/code-security' && github.event.repository.private == false && (github.event_name != 'pull_request_target' || github.event.pull_request.user.login == 'dependabot[bot]')
+    if: github.repository == 'HofbeckM/code-security' && github.event.repository.private == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -38,11 +36,11 @@ jobs:
           version-file: ".tool-versions"
       - run: uv sync --frozen --all-extras
       - name: Create a repository-scoped synchronization token
-        if: vars.DEPENDABOT_APP_ID != ''
+        if: vars.DEPENDABOT_APP_CLIENT_ID != ''
         id: sync-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.DEPENDABOT_APP_ID }}
+          client-id: ${{ vars.DEPENDABOT_APP_CLIENT_ID }}
           private-key: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}

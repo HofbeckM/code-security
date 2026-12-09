@@ -450,11 +450,15 @@ def test_a_bump_with_a_new_checksum_still_needs_the_lock_entry(repo):
 
 
 def test_recording_a_new_version_with_the_old_checksum_is_still_red(repo, caplog):
+    recorded_version = du.ARG_VALUE_RE.findall(
+        (repo / "agent/Dockerfile").read_text(encoding="utf-8")
+    )
+    recorded_version = dict(recorded_version)["TRIVY_VERSION"]
     _edit_dockerfile(repo, "TRIVY_VERSION", "9.9.9")
     _set_tool(repo, "both")
     with caplog.at_level(logging.ERROR):
         assert du.main(["--root", str(repo), "--update-lock"]) == 1
-    assert "versions 0.76.2 and 9.9.9 share one checksum" in caplog.text
+    assert f"versions {recorded_version} and 9.9.9 share one checksum" in caplog.text
 
 
 def test_a_changed_checksum_for_a_recorded_version_is_red(repo, caplog):

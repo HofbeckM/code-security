@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- DefectDojo lifecycle checks resolve exact product names to IDs and use the
+  documented findings filter, supporting strict API validation in 3.5.400.
+- Refresh behind dependency branches before rejecting their stale base SHA; keep
+  the bot identity, expected-head lease and all fresh native checks.
 - Dependency maintenance uses completed workflow events, its schedule or manual
   dispatch instead of a blocked `pull_request_target` trigger; the app token
   action uses its current Client ID input.

@@ -72,10 +72,18 @@ class DefectDojoApi:
 
     def findings(self, product: str) -> list[dict]:
         """All findings of a product (full records), ordered by id."""
+        products = self.request(
+            "GET", "/products/", params={"limit": 500, "name": product}
+        ).json()["results"]
+        product_id = next(
+            (item["id"] for item in products if item["name"] == product), None
+        )
+        if product_id is None:
+            return []
         found = self.request(
             "GET",
             "/findings/",
-            params={"limit": 500, "test__engagement__product__name": product},
+            params={"limit": 500, "product": product_id},
         ).json()["results"]
         return sorted(found, key=lambda finding: finding["id"])
 

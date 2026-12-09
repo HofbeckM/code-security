@@ -12,7 +12,7 @@
 name: codeanalytics-e2e-dd
 
 x-django: &django
-  image: defectdojo/defectdojo-django:3.5.300@sha256:42b6b4aab33fd8cefd6ae953413cd3463d78eff1ae995559fa07c475f88eed9a
+  image: defectdojo/defectdojo-django:3.5.400@sha256:a12f8fc37b7e2cb0b3d42d05d52f7d2dff9a8c9231f7311997f960f6e06dce29
   environment: &django-env
     DD_DEBUG: "False"
     DD_ALLOWED_HOSTS: "*"

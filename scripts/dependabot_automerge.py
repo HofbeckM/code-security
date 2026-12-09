@@ -526,13 +526,8 @@ def maintain(github, pr, policy, default_branch):
     sha = pr["head"]["sha"]
     if not re.fullmatch(r"[a-f0-9]{40}", sha):
         raise NotEligible("Invalid head SHA")
-    if (
-        pr["base"]["sha"]
-        != subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
-        ).strip()
-    ):
-        raise NotEligible("Default branch advanced; wait for the next controller run")
+    # A behind PR still reports its old base. Refresh it before comparing the
+    # base with this trusted checkout; the head lease and identity guard apply.
     if pr.get("mergeable_state") == "behind":
         github.sync_call(
             "PUT",
@@ -540,6 +535,13 @@ def maintain(github, pr, policy, default_branch):
             {"expected_head_sha": sha},
         )
         return
+    if (
+        pr["base"]["sha"]
+        != subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+        ).strip()
+    ):
+        raise NotEligible("Default branch advanced; wait for the next controller run")
     files = github.pages(f"/pulls/{number}/files")
     if not files or len(files) > 25 or any(f["status"] != "modified" for f in files):
         raise NotEligible("Only a bounded set of existing files may change")

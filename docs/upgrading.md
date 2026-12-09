@@ -3,11 +3,14 @@
 Versions reviewed on 2026-12-01 are recorded in `config/versions.yaml` and
 `uv.lock`. Use the latest supported stable release; prereleases are excluded.
 Vendor application images retain their vendor-tested dependency sets.
+The follow-up review on 2026-12-09 updates SonarQube to 26.12, Alpine to 3.25,
+Trivy to 0.77 (including the verified agent binary), the Ubuntu 26.04 digest and
+the setup-uv Action. The remaining pins retain their recorded review history.
 
 ## PostgreSQL 16 to 18
 
 The new installation uses PostgreSQL 18.7, the newest PostgreSQL major supported
-by SonarQube Community Build 26.11. PostgreSQL 19 is therefore intentionally not
+by SonarQube Community Build 26.12. PostgreSQL 19 is therefore intentionally not
 selected. See the [vendor database requirements](https://docs.sonarsource.com/sonarqube-community-build/server-installation/installing-the-database).
 
 PostgreSQL 18 changed the official image's volume layout. Compose now mounts

@@ -69,3 +69,19 @@ Worker and Trivy have no Docker socket. Only the semantic Unix broker has host
 daemon authority. It is more restrictive than an HTTP socket proxy that allows
 arbitrary container creation. See [Docker isolation](docker-isolation.md) for its
 closed operations, resource/disk budgets and remaining trusted-host boundary.
+
+## Personal MCP tokens and audit files
+
+`make mcp-token-create NAME=alice ROLE=triage DAYS=90` writes the credential to
+`data/token-exports/alice.txt`, never to stdout or container logs. The export is
+0600 in a 0700 directory. Copy it securely into the client or password manager,
+then delete the plaintext export. A second creation refuses an existing export;
+the native CLI also accepts `create --output <fresh-path>`. Token listing shows
+only metadata; the server database contains hashes. Existing credentials remain
+valid until expiration or explicit revocation.
+
+Audit files and their rotated backups now use 0600, as do shared run/config
+locks. Every participating service must run as the deployment UID. Before an
+upgrade, assign any legacy root-owned lock/audit files to that account; do not
+broaden their permissions. Windows operators must enforce equivalent host ACLs.
+CI diagnostics use fixed messages instead of credential names, paths or values.

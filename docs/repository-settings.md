@@ -29,8 +29,15 @@ the maintainer should still wait for successful validation.
 - Require approval for all external contributors' workflow runs.
 - Keep the default workflow token read-only. Enable workflow-created/approved
   pull requests for the trusted dependency controller, whose job alone declares
-  content/PR/Actions writes. Other jobs declare only their required rights,
+  content/PR writes and Actions/check reads. Other jobs declare only their required rights,
   such as uploading CodeQL findings.
+- For unattended dependency synchronization, configure the private, single-repo
+  app described in [dependency updates](dependency-updates.md#automatic-dependency-merges).
+  Its token handles normalization and branch updates; the separate workflow token
+  reviews and merges. Neither identity gets a branch-rule bypass. The controller
+  requires native PR tests and will not replace a pending approval with dispatched
+  branch checks. Store the app key only as `DEPENDABOT_APP_PRIVATE_KEY` and its
+  numeric ID as `DEPENDABOT_APP_ID`; no paid service or personal token is needed.
 - Allow GitHub-owned actions and only the explicitly used `astral-sh/setup-uv`
   and Docker build actions. Workflow files pin every external action to a full
   commit SHA. Enable the account's SHA-only action policy after these workflows

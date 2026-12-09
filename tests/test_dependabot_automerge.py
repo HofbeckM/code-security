@@ -438,3 +438,45 @@ def test_no_merge_for_symlinks(monkeypatch):
     with pytest.raises(bot.NotEligible, match="Symlinks"):
         bot.maintain(github, pr, {}, "main")
     assert not github.content.called
+
+
+def test_behind_update_uses_a_head_lease_before_the_old_base_guard(monkeypatch):
+    pr = pull_request()
+    pr["mergeable_state"] = "behind"
+    git = Mock(return_value="c" * 40)
+    monkeypatch.setattr(bot.subprocess, "check_output", git)
+    github = Mock(repo="HofbeckM/code-security")
+
+    bot.maintain(github, pr, {}, "main")
+
+    github.sync_call.assert_called_once_with(
+        "PUT",
+        "/repos/HofbeckM/code-security/pulls/20/update-branch",
+        {"expected_head_sha": "a" * 40},
+    )
+    assert not git.called
+    assert not github.pages.called
+    assert not github.repo_call.called
+
+
+def test_a_behind_fork_cannot_use_the_synchronization_token():
+    pr = pull_request()
+    pr["mergeable_state"] = "behind"
+    pr["head"]["repo"]["full_name"] = "attacker/fork"
+    github = Mock(repo="HofbeckM/code-security")
+
+    with pytest.raises(bot.NotEligible):
+        bot.maintain(github, pr, {}, "main")
+
+    assert not github.sync_call.called
+
+
+def test_a_changed_base_without_behind_state_still_stops_validation(monkeypatch):
+    github = Mock(repo="HofbeckM/code-security")
+    monkeypatch.setattr(bot.subprocess, "check_output", Mock(return_value="c" * 40))
+
+    with pytest.raises(bot.NotEligible, match="Default branch advanced"):
+        bot.maintain(github, pull_request(), {}, "main")
+
+    assert not github.sync_call.called
+    assert not github.pages.called

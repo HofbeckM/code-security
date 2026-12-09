@@ -37,7 +37,8 @@ the maintainer should still wait for successful validation.
   reviews and merges. Neither identity gets a branch-rule bypass. The controller
   requires native PR tests and will not replace a pending approval with dispatched
   branch checks. Store the app key only as `DEPENDABOT_APP_PRIVATE_KEY` and its
-  numeric ID as `DEPENDABOT_APP_ID`; no paid service or personal token is needed.
+  public Client ID as `DEPENDABOT_APP_CLIENT_ID`; no paid service or personal
+  token is needed.
 - Allow GitHub-owned actions and only the explicitly used `astral-sh/setup-uv`
   and Docker build actions. Workflow files pin every external action to a full
   commit SHA. Enable the account's SHA-only action policy after these workflows

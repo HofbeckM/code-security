@@ -179,7 +179,7 @@ mcp-logs: ## Shows the MCP server logs
 mcp-stdio: ## Starts the MCP server locally via stdio (without a container)
 	mise exec -- python -m scripts.mcp_server --transport stdio
 
-mcp-token-create: ## Personal MCP token: make mcp-token-create NAME=<who> [ROLE=read|triage|admin] [DAYS=90]
+mcp-token-create: ## Personal MCP token into private data/token-exports/<name>.txt: NAME=<who> [ROLE=read|triage|admin] [DAYS=90]
 	@if [ -z "$(NAME)" ]; then echo "Error: NAME=<first.last> is required"; exit 1; fi
 	docker exec mcp_server python -m scripts.mcp_server.auth create --name "$(NAME)" --role "$(or $(ROLE),read)" --days "$(or $(DAYS),90)"
 

@@ -453,9 +453,17 @@ from the MCP server - tickets, reports, counts and comments.
 
 ```bash
 make mcp-up                                             # start (profile mcp)
-make mcp-token-create NAME=jane.doe ROLE=triage DAYS=90 # token is shown once
+make mcp-token-create NAME=jane.doe ROLE=triage DAYS=90 # writes a private token file
 make mcp-token-list / make mcp-token-revoke ID=<id|name> / make mcp-audit
 ```
+
+The CLI never prints the new token. Retrieve it locally from
+`data/token-exports/jane.doe.txt` (directory 0700, file 0600), transfer it securely
+to the client/password manager, then remove the plaintext export. Existing
+exports are never overwritten; a native CLI caller can choose a fresh path with
+`create --output <path>`. The server's token database retains hashes only.
+Audit logs, including rotated files, and shared scan/config locks are owner-only;
+all participating services must use the configured deployment UID.
 
 `MCP_AUTH_TOKEN` is an optional bootstrap token with the admin role; clear it
 once personal tokens exist. To publish the server through an nginx reverse
@@ -564,8 +572,14 @@ In this repository, the trusted default-branch maintenance workflow can
 normalize central pins and merge stable minor, patch and digest updates only
 after **all 21 required checks pass on the exact commit**. It validates bot
 identity, dependency-only changes and public Docker Hub/GHCR references, without
-sending workflow credentials to registries. Failed checks leave
-the PR open. Required repository permissions/rules and the first real update
+sending workflow credentials to registries. Unattended normalization needs a
+private GitHub App installed only on this repository: `DEPENDABOT_APP_ID` is an
+Actions variable and `DEPENDABOT_APP_PRIVATE_KEY` an Actions secret. Its short-lived
+token makes signed synchronization commits; the separate workflow token reviews
+and merges only after native PR workflows and all required checks succeed.
+Without the app, changes requiring synchronization stay open for a maintainer.
+Dispatched branch tests do not replace GitHub's PR workflow approval gate.
+Failed checks leave the PR open. Required repository permissions/rules and the first real update
 must be verified as described in [automatic dependency merges](docs/dependency-updates.md#automatic-dependency-merges).
 
 Major upgrades, prereleases, database migrations, inconsistent Action workflow

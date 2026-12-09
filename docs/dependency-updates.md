@@ -20,6 +20,12 @@ The `lint-test` job of `.github/workflows/ci.yml` runs `--check`, so a hand
 edit of a generated file or a change of the control file without regeneration
 fails the build. A repository that does not want the check removes that one step.
 
+Dockerfiles use Dependabot's `docker` ecosystem. Compose files in `/` and
+`/tests/e2e` use the separate `docker-compose` ecosystem. Configuring those
+Compose-only directories as `docker` makes Dependabot fail before checking
+images, even though the YAML configuration passes schema validation. See
+[GitHub's supported ecosystems](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#docker-compose).
+
 ## No duplicate pull requests
 
 Every area in the control file has exactly one owner. With `both`, Renovate
@@ -123,7 +129,10 @@ that synchronization for eligible automatic updates; manual updates use
 
 `config/dependency-updates.yaml` also controls `automerge.enabled` and the complete
 required-check list. `.github/workflows/dependabot-automerge.yml` runs trusted
-**default-branch code**, including on `pull_request_target` and `workflow_run`.
+**default-branch code** on completed CI, Integration and CodeQL `workflow_run`
+events, its six-hour schedule, or `workflow_dispatch`. It does not use
+`pull_request_target`, which GitHub currently restricts by default for public
+repositories; no event-policy exception is required.
 It never checks out or executes proposed PR code with its write token. A private,
 repository-scoped GitHub App supplies the separate synchronization credential;
 no PAT, paid runner or external bot subscription is required. The job skips private
@@ -161,8 +170,11 @@ Repository setup, performed after this implementation passes CI:
    read**. Give it no account/organization permissions, Actions administration,
    workflow-file write permission or branch-rule bypass. GitHub's branch-update
    API requires the Pull requests permission. This is a free app installation.
-   Store its numeric ID as the repository Actions variable `DEPENDABOT_APP_ID`
+   Store its public **Client ID** (the `Iv...` identifier, not the numeric App ID)
+   as the repository Actions variable `DEPENDABOT_APP_CLIENT_ID`
    and its PEM private key as the Actions secret `DEPENDABOT_APP_PRIVATE_KEY`.
+   The pinned token action uses its current `client-id` input; existing setups
+   using `DEPENDABOT_APP_ID` must add the new Client ID variable before upgrading.
    Keep the private key out of source, issue attachments and logs; revoke and
    replace it if exposed. The pinned official token action requests only this
    repository and these two write permissions, and revokes its short-lived

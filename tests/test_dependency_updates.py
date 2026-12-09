@@ -21,7 +21,7 @@ UPSTREAM_DEPENDABOT = [
     ("pip", ["/deployment/airflow"]),
     ("docker", ["/deployment/*", "/scanners/*", "/agent"]),
     ("github-actions", ["/"]),
-    ("docker", ["/", "/tests/e2e"]),
+    ("docker-compose", ["/", "/tests/e2e"]),
 ]
 
 
@@ -107,7 +107,7 @@ def test_both_has_no_overlap(repo):
     assert ceded["github-actions"] == [".github/workflows/**", ".github/actions/**"]
     # Compose images move to Dependabot; binary downloads remain with Renovate.
     assert "docker-compose" not in renovate["enabledManagers"]
-    assert not {"docker-compose"} & {e for e, _ in _ecosystems(dependabot)}
+    assert ("docker-compose", ["/", "/tests/e2e"]) in _ecosystems(dependabot)
 
 
 def test_renovate_mode_owns_everything(repo):

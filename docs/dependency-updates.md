@@ -20,6 +20,12 @@ The `lint-test` job of `.github/workflows/ci.yml` runs `--check`, so a hand
 edit of a generated file or a change of the control file without regeneration
 fails the build. A repository that does not want the check removes that one step.
 
+Dockerfiles use Dependabot's `docker` ecosystem. Compose files in `/` and
+`/tests/e2e` use the separate `docker-compose` ecosystem. Configuring those
+Compose-only directories as `docker` makes Dependabot fail before checking
+images, even though the YAML configuration passes schema validation. See
+[GitHub's supported ecosystems](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#docker-compose).
+
 ## No duplicate pull requests
 
 Every area in the control file has exactly one owner. With `both`, Renovate

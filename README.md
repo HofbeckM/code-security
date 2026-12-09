@@ -583,7 +583,9 @@ Maintenance starts after completed CI, Integration or CodeQL runs, on its schedu
 or manually; it does not require the restricted `pull_request_target` event.
 Without the app, changes requiring synchronization stay open for a maintainer.
 Dispatched branch tests do not replace GitHub's PR workflow approval gate.
-Failed checks leave the PR open. Required repository permissions/rules and the first real update
+Behind bot branches are refreshed with an expected-head lease before the stale-base
+check, then require a new complete native test run. Failed checks leave the PR open.
+Required repository permissions/rules and the first real update
 must be verified as described in [automatic dependency merges](docs/dependency-updates.md#automatic-dependency-merges).
 
 Major upgrades, prereleases, database migrations, inconsistent Action workflow
@@ -623,6 +625,9 @@ make lock            # update uv.lock after changing pyproject.toml
 | `scripts/git_providers.py` | clone URLs and credentials per provider |
 | `scripts/mcp_server/` | MCP server |
 | `scripts/arq_worker.py`, `scripts/scan_runs.py` | worker, cron jobs, run history |
+
+DefectDojo lifecycle checks use documented API v2 product-ID filters, including
+with strict query validation in DefectDojo 3.5.400.
 
 CI ([ci.yml](.github/workflows/ci.yml)) runs lint, tests,
 Compose validation and all twelve application image builds without pushing.

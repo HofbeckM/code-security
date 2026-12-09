@@ -1,6 +1,7 @@
 """The DefectDojo end-to-end fixture must not depend on an earlier run."""
 
 import subprocess
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -100,3 +101,38 @@ def test_frozen_scans_start_with_both_databases_and_priming_errors_fail(
     assert "--download-db-only" in calls[0]
     assert "--download-offline-databases" in calls[1]
     assert not list(tmp_path.iterdir())
+
+
+def test_finding_checks_use_the_exact_product_id_with_strict_api_filters():
+    api = defectdojo.DefectDojoApi("https://dojo.example.invalid", "synthetic-token")
+    api.request = Mock(
+        side_effect=[
+            Mock(
+                json=lambda: {
+                    "results": [
+                        {"id": 8, "name": "demo-other"},
+                        {"id": 17, "name": "demo"},
+                    ]
+                }
+            ),
+            Mock(json=lambda: {"results": [{"id": 9}, {"id": 3}]}),
+        ]
+    )
+
+    assert api.findings("demo") == [{"id": 3}, {"id": 9}]
+    assert api.request.call_args_list == [
+        call("GET", "/products/", params={"limit": 500, "name": "demo"}),
+        call("GET", "/findings/", params={"limit": 500, "product": 17}),
+    ]
+
+
+def test_a_missing_exact_product_never_reads_unfiltered_findings():
+    api = defectdojo.DefectDojoApi("https://dojo.example.invalid", "synthetic-token")
+    api.request = Mock(
+        return_value=Mock(json=lambda: {"results": [{"id": 8, "name": "demo-other"}]})
+    )
+
+    assert api.findings("demo") == []
+    api.request.assert_called_once_with(
+        "GET", "/products/", params={"limit": 500, "name": "demo"}
+    )

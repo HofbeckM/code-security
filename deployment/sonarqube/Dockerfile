@@ -11,7 +11,7 @@
 # both, apt fails behind a proxy with TLS inspection.
 # The build context is the repo root (see docker-compose.yml).
 # =============================================================================
-FROM sonarqube:26.11.0.134175-community@sha256:f5be5543cbce13bce24f394c7c2b226bc400d99d834d10cd9a714a32721318e2
+FROM sonarqube:26.12.0.136340-community@sha256:94ee8e7807f7eabc591eb00000a71d6d4e13327e631a3af0cd9b8abe2d3d6be6
 
 USER root
 

@@ -176,10 +176,8 @@ def scrub_write_credentials() -> list[str]:
     """Removes the tracker write credentials and the NVD key from this process."""
     _guard_dotenv()
     removed = [name for name in PR_REMOVED_SECRETS if os.environ.pop(name, None)]
-    for name in removed:
-        logger.warning(
-            "%s is ignored in pull request mode (removed from the environment)", name
-        )
+    if removed:
+        logger.warning("Write credentials removed from the pull request environment")
     return removed
 
 

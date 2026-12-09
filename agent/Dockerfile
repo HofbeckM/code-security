@@ -17,7 +17,7 @@
 # page; the build fails on a mismatch.
 # =============================================================================
 
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS base
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS base
 
 # -----------------------------------------------------------------------------
 # Stage "tools": download, verify and unpack everything below /opt
@@ -40,8 +40,8 @@ RUN fetch-verified \
     && rm agent.tar.gz
 
 # Trivy
-ARG TRIVY_VERSION=0.76.2
-ARG TRIVY_SHA256=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+ARG TRIVY_VERSION=0.77.0
+ARG TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 RUN fetch-verified \
         "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
         "${TRIVY_SHA256}" trivy.tar.gz \

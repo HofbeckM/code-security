@@ -124,8 +124,9 @@ that synchronization for eligible automatic updates; manual updates use
 `config/dependency-updates.yaml` also controls `automerge.enabled` and the complete
 required-check list. `.github/workflows/dependabot-automerge.yml` runs trusted
 **default-branch code**, including on `pull_request_target` and `workflow_run`.
-It never checks out or executes proposed PR code with its write token. No extra
-PAT, paid runner or external bot service is required. The job skips private
+It never checks out or executes proposed PR code with its write token. A private,
+repository-scoped GitHub App supplies the separate synchronization credential;
+no PAT, paid runner or external bot subscription is required. The job skips private
 repositories and is bounded to ten minutes, with serial execution.
 
 The controller accepts only genuine same-repository Dependabot PRs to the default
@@ -138,11 +139,14 @@ agent lock from `uv.lock`. Airflow requirements are resolved with hashes and
 reviewed image. Arbitrary code changes, new sources, symlinks, major upgrades,
 downgrades, preview releases and image variant changes require manual review.
 
-If synchronization changes files, GitHub creates a signed bot commit with an
-expected-head lease. The controller explicitly dispatches CI, Integration and
-CodeQL because a push made with `GITHUB_TOKEN` does not automatically start new
-workflow runs. It waits for **all 21 named checks**, including the Airflow runtime
-test, on that resulting commit from the expected GitHub apps. Only then does it
+If synchronization changes files, the installed app creates a signed bot commit
+with an expected-head lease. Its token also updates branches that are behind the
+default branch. GitHub starts native CI, Integration and CodeQL PR workflows.
+The built-in `GITHUB_TOKEN` cannot provide this unattended path: its PR updates
+create workflows requiring maintainer approval, and dispatched branch tests do
+not remove that gate. The controller requires successful native runs associated
+with the exact PR head and repository, then waits for **all 21 named checks**,
+including the Airflow runtime test, from the expected GitHub apps. Only then does it
 submit a review bound to the exact SHA and request a squash merge with that same
 SHA. Workflow files are left to Dependabot: if an Action update leaves inconsistent
 workflow references, the controller stops for manual repair because `GITHUB_TOKEN`
@@ -151,25 +155,45 @@ actor or direct default-branch push is used. A changed head or base stops the me
 
 Repository setup, performed after this implementation passes CI:
 
-1. Keep signed commits, stale-review dismissal, one required review, force-push
+1. Create a **private GitHub App**, disable webhooks and user authorization, and
+   install it on **HofbeckM/code-security only**. Grant repository **Contents:
+   read/write**, **Pull requests: read/write**, and the mandatory **Metadata:
+   read**. Give it no account/organization permissions, Actions administration,
+   workflow-file write permission or branch-rule bypass. GitHub's branch-update
+   API requires the Pull requests permission. This is a free app installation.
+   Store its numeric ID as the repository Actions variable `DEPENDABOT_APP_ID`
+   and its PEM private key as the Actions secret `DEPENDABOT_APP_PRIVATE_KEY`.
+   Keep the private key out of source, issue attachments and logs; revoke and
+   replace it if exposed. The pinned official token action requests only this
+   repository and these two write permissions, and revokes its short-lived
+   installation token after the job. The app key never enters the controller's
+   environment. Only signed normalization and expected-head branch updates use
+   the app token; reviews/merges use the separate `GITHUB_TOKEN`.
+   Without this app, the controller refuses synchronization rather than making
+   another approval-blocked token push. Existing legacy runs may still need a
+   maintainer's **Approve workflows to run** before their PR can merge.
+2. Keep signed commits, stale-review dismissal, one required review, force-push
    and deletion protection. Require the complete checks above and an up-to-date
    branch. Enable conversation resolution.
-2. Remove the blanket **Restrict updates** rule, which otherwise blocks every PR
+3. Remove the blanket **Restrict updates** rule, which otherwise blocks every PR
    merge without a bypass. The owner may use a user-specific `HofbeckM` bypass in
    **For pull requests only** mode to merge without an external approval. Other
    actors retain the required review/checks; do not add an Actions-app bypass.
-3. Keep **Require approval of the most recent reviewable push** disabled: the
+4. Keep **Require approval of the most recent reviewable push** disabled: the
    automation submits its own synchronization commit. Ordinary authored PRs still
    require another reviewer; the controller accepts dependency-only bot PRs.
-4. Allow Actions to create/approve pull requests while keeping the default token
+5. Allow Actions to create/approve pull requests while keeping the default token
    read-only. Only the trusted maintenance job declares write permissions.
-5. Enable repository auto-merge for optional manual use. This controller requests
+6. Enable repository auto-merge for optional manual use. This controller requests
    a merge only after its complete checks have passed; it never waives them.
 
 These are required settings, not claims that a source-file commit applies them.
 Until saved and verified on GitHub, automatic merging is not active. The first
 real bot update must be checked through normalization, CI and merge to confirm
 repository-specific permissions and rules. Failed checks leave the PR open.
+The workflow source alone does not create an app, install it, or save its secret.
+See GitHub's [token-trigger behavior](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
+and [official app token action](https://github.com/actions/create-github-app-token).
 Large updates, native binary downloads/checksums and optional Renovate areas
 remain explicit maintenance tasks. Passing automation cannot guarantee that no
 future vulnerability or compatibility issue will appear.

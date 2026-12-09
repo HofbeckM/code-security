@@ -18,7 +18,7 @@ def pull_request():
         "head": {
             "sha": "a" * 40,
             "ref": "dependabot/docker/python-3.15.3",
-            "repo": {"full_name": "HofbeckM/code-security"},
+            "repo": {"full_name": "HofbeckM/code-security", "id": 1472870095},
         },
         "base": {"ref": "main", "sha": "b" * 40},
         "state": "open",
@@ -279,14 +279,97 @@ def test_generated_file_edits_cannot_ride_on_a_bot_pr():
 
 def test_signed_commit_uses_head_lease_and_bot_identity():
     github = Mock(repo="HofbeckM/code-security")
-    github.call.return_value = {
+    github.sync_call.return_value = {
         "data": {"createCommitOnBranch": {"commit": {"oid": "c" * 40}}}
     }
     assert bot.commit_changes(github, pull_request(), []) == "c" * 40
-    body = github.call.call_args.args[2]["variables"]["input"]
+    body = github.sync_call.call_args.args[2]["variables"]["input"]
     assert body["expectedHeadOid"] == "a" * 40
-    assert "github-actions[bot]" in body["message"]["body"]
+    assert "installed GitHub App" in body["message"]["body"]
     assert "HofbeckM@" not in json.dumps(body)
+    assert not github.call.called
+
+
+def native_run(name="ci", **changes):
+    """Native run bound to the exact same-repository PR head."""
+    pr = pull_request()
+    return {
+        "id": 123,
+        "path": f".github/workflows/{name}.yml",
+        "event": "pull_request",
+        "head_sha": pr["head"]["sha"],
+        "status": "completed",
+        "conclusion": "success",
+        "pull_requests": [
+            {
+                "number": pr["number"],
+                "head": pr["head"],
+                "base": pr["base"] | {"repo": pr["head"]["repo"]},
+            }
+        ],
+    } | changes
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"event": "workflow_dispatch"},
+        {"head_sha": "c" * 40},
+        {"conclusion": "action_required"},
+        {"conclusion": "failure"},
+        {"status": "queued"},
+        {"pull_requests": []},
+        {"path": ".github/workflows/other.yml"},
+    ],
+)
+def test_native_tests_cannot_be_replaced_by_dispatches_or_unapproved_runs(patch):
+    runs = [native_run(name) for name in ("ci", "integration", "codeql")]
+    assert bot.native_tests_passed(runs, pull_request(), "a" * 40)
+    runs[0].update(patch)
+    assert not bot.native_tests_passed(runs, pull_request(), "a" * 40)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("number", 999),
+        ("head", {"sha": "a" * 40, "repo": {"id": 1}}),
+        ("base", {"ref": "release", "repo": {"id": 1472870095}}),
+    ],
+)
+def test_native_run_must_belong_to_this_pr_and_repository(field, value):
+    runs = [native_run(name) for name in ("ci", "integration", "codeql")]
+    runs[0]["pull_requests"][0][field] = value
+    assert not bot.native_tests_passed(runs, pull_request(), "a" * 40)
+
+
+def test_newer_native_failure_overrides_old_success():
+    runs = [native_run(name) for name in ("ci", "integration", "codeql")]
+    runs.append(native_run(id=124, conclusion="failure"))
+    assert not bot.native_tests_passed(runs, pull_request(), "a" * 40)
+
+
+def test_app_token_is_separate_and_only_used_for_sync(monkeypatch):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "HofbeckM/code-security")
+    monkeypatch.setenv("GH_TOKEN", "synthetic-review-token")
+    monkeypatch.setenv("GH_SYNC_TOKEN", "synthetic-app-token")
+    github = bot.GitHub()
+    assert github.session.headers["Authorization"] == "Bearer synthetic-review-token"
+    assert github.sync_session.headers["Authorization"] == "Bearer synthetic-app-token"
+    github.sync_session.request = Mock(return_value=Mock(status_code=204, content=b""))
+    github.sync_call("POST", "/graphql", {"query": "synthetic"})
+    assert github.sync_session.request.call_args.kwargs["allow_redirects"] is False
+    with pytest.raises(bot.NotEligible):
+        github.sync_call("PUT", "/repos/HofbeckM/code-security/pulls/20/merge")
+
+
+def test_no_sync_push_without_the_separate_app_token(monkeypatch):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "HofbeckM/code-security")
+    monkeypatch.setenv("GH_TOKEN", "synthetic-review-token")
+    monkeypatch.delenv("GH_SYNC_TOKEN", raising=False)
+    github = bot.GitHub()
+    with pytest.raises(bot.NotEligible, match="GitHub App"):
+        github.sync_call("POST", "/graphql")
 
 
 @pytest.mark.parametrize("head_changed", [False, True])
@@ -306,8 +389,7 @@ def test_exact_head_and_green_checks_before_review_and_merge(head_changed):
     github.repo_call.side_effect = [
         {
             "workflow_runs": [
-                {"path": f".github/workflows/{name}.yml", "event": "workflow_dispatch"}
-                for name in ("ci", "integration", "codeql")
+                native_run(name) for name in ("ci", "integration", "codeql")
             ]
         },
         {"check_runs": [check]},
@@ -334,27 +416,17 @@ def test_exact_head_and_green_checks_before_review_and_merge(head_changed):
         )
 
 
-def test_missing_checks_dispatches_ci_without_approval():
+def test_unapproved_native_runs_do_not_review_merge_or_dispatch():
     github = Mock(repo="HofbeckM/code-security")
     github.repo_call.side_effect = [
-        # A queued pull_request run might require approval after a token push;
-        # it must not prevent the controller's explicit test dispatches.
-        {
-            "workflow_runs": [
-                {"path": ".github/workflows/ci.yml", "event": "pull_request"}
-            ]
-        },
-        None,
-        None,
-        None,
-        {"check_runs": []},
+        {"workflow_runs": [native_run(conclusion="action_required")]},
     ]
     bot.finish_update(
         github, pull_request(), "a" * 40, {"required_checks": ["Lint and test"]}, "main"
     )
     posts = [c.args for c in github.repo_call.call_args_list if c.args[0] == "POST"]
-    assert len(posts) == 3
-    assert all(c[1].endswith("/dispatches") for c in posts)
+    assert not posts
+    assert not github.sync_call.called
 
 
 def test_no_merge_for_symlinks(monkeypatch):

@@ -14,6 +14,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Optional private GitHub App for signed dependency synchronization and native
+  PR tests; separate review/merge credentials and no blanket branch-rule bypass.
+  Installation and secret configuration are required before unattended updates.
+- Full-main CodeQL fixes: private MCP token exports instead of stdout, private
+  audit files across rotation, private shared locks and fixed CI diagnostics.
+  Unsafe private-file links are rejected; README/setup and regression tests cover
+  these five baseline alerts without dismissals or suppressions.
+- Reviewed Ubuntu digest, Alpine 3.25, Trivy 0.77 (image and verified agent binary)
+  and SonarQube 26.12 image updates,
+  with their concrete digests synchronized through the central version manifest.
 - Guarded Dependabot maintenance: central pin/lock synchronization, all-check
   validation on the resulting SHA, and dependency-only reviews/merges subject to
   server branch rules. Activation requires the documented repository settings.

@@ -191,7 +191,8 @@ def test_pr_run_ignores_the_write_key_with_a_warning(env, monkeypatch, caplog):
     with caplog.at_level(logging.WARNING):
         scan.scan_ci(env.repo, env.config, scan.CI_PR, checkout(env.tmp), RELAXED)
 
-    assert "DEFECTDOJO_API_KEY is ignored" in caplog.text
+    assert "Write credentials removed from the pull request environment" in caplog.text
+    assert "write-key-for-test" not in caplog.text
     assert "DEFECTDOJO_API_KEY" not in scan.os.environ
 
 

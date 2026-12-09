@@ -31,6 +31,7 @@ from starlette.responses import JSONResponse
 
 from scripts.config_manager import PROJECT_ROOT, ConfigManager, RepositoryConfig
 from scripts.trackers import Tracker, primary_tracker
+from utils.private_files import open_private
 
 from . import __version__, reports, repos, runs, tickets
 from .auth import MIN_ENV_TOKEN_LENGTH, TokenStore
@@ -870,15 +871,28 @@ class NoServerStream:
         await self.app(scope, receive, send)
 
 
+class PrivateRotatingFileHandler(RotatingFileHandler):
+    """Create every audit file privately, including files created by rollover."""
+
+    def _open(self):
+        fd = open_private(self.baseFilename, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        return os.fdopen(fd, "a", encoding="utf-8", errors=self.errors)
+
+
 def _setup_audit_log() -> None:
     """JSON lines to data/mcp_audit.log (rotating) and to stdout."""
     path = Path(
         os.getenv("MCP_AUDIT_LOG", str(PROJECT_ROOT / "data" / "mcp_audit.log"))
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    handler = RotatingFileHandler(path, maxBytes=10 * 1024 * 1024, backupCount=10)
-    # Contains tool arguments (e.g. ticket comments) - not world-readable.
-    os.chmod(path, 0o640)
+    handler = PrivateRotatingFileHandler(
+        path, maxBytes=10 * 1024 * 1024, backupCount=10, encoding="utf-8"
+    )
+    # Tighten backups created by older releases as well as future rotations.
+    for number in range(1, handler.backupCount + 1):
+        backup = Path(f"{path}.{number}")
+        if backup.exists():
+            os.close(open_private(backup, os.O_RDONLY))
     handler.setFormatter(logging.Formatter("%(message)s"))
     audit_log.addHandler(handler)
     audit_log.addHandler(logging.StreamHandler(sys.stdout))

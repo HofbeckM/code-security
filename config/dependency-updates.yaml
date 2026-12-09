@@ -93,7 +93,7 @@ areas:
     description: Third-party image tags and digests in the Compose files, including the end-to-end test stack
     owner: dependabot
     dependabot:
-      ecosystem: docker
+      ecosystem: docker-compose
       directories: [/, /tests/e2e]
     renovate:
       manager: docker-compose

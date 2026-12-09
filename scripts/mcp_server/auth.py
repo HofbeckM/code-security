@@ -1,8 +1,8 @@
 """
 Personal access tokens for the MCP server.
 
-Tokens are stored only as SHA-256 hashes (data/mcp_tokens.json); the plaintext
-is printed once on creation. Every token has an owner, a role, an optional
+Tokens are stored as SHA-256 hashes (data/mcp_tokens.json); the CLI exports
+plaintext to a private file, never stdout. Every token has an owner, a role, an optional
 expiry date and can be revoked immediately - the server reloads the file
 whenever it changes.
 
@@ -25,12 +25,14 @@ import os
 import re
 import secrets
 import sys
+import tempfile
 import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from scripts.config_manager import PROJECT_ROOT
+from utils.private_files import open_private
 
 ROLES = ("read", "triage", "admin")
 TOKEN_PREFIX = "csmcp"
@@ -162,19 +164,26 @@ def _read_all(path: Path) -> list[dict]:
 
 def _write_all(path: Path, tokens: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
     # Readable only by the server user - even hashes must not fall into other hands.
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump({"tokens": tokens}, handle, indent=2)
-    os.replace(tmp, path)
+    fd, filename = tempfile.mkstemp(prefix=".mcp-tokens-", dir=path.parent)
+    tmp = Path(filename)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({"tokens": tokens}, handle, indent=2)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
-def create_token(name: str, role: str, days: int, path: Path | None = None) -> str:
-    if not _NAME_RE.match(name or ""):
+def _validate_owner(name: str, role: str) -> None:
+    if not _NAME_RE.fullmatch(name or ""):
         raise ValueError("Invalid name (A-Z, 0-9, . _ @ -, max. 64 characters)")
     if role not in ROLES:
         raise ValueError(f"Role must be one of {ROLES}")
+
+
+def create_token(name: str, role: str, days: int, path: Path | None = None) -> str:
+    _validate_owner(name, role)
     path = path or tokens_path()
     tokens = _read_all(path)
     token_id = secrets.token_hex(4)
@@ -212,12 +221,31 @@ def revoke_token(ident: str, path: Path | None = None) -> list[str]:
     return [t["id"] for t in hits]
 
 
+def export_token(name: str, role: str, days: int, output: Path | None = None) -> None:
+    """Refuse existing exports; publish the credential only in an owner-only file."""
+    _validate_owner(name, role)
+    destination = output or tokens_path().parent / "token-exports" / f"{name}.txt"
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = open_private(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    token = ""
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            token = create_token(name, role, days)
+            handle.write(token + "\n")
+    except (OSError, ValueError):
+        if token:
+            revoke_token(token.split("_")[1])
+        destination.unlink(missing_ok=True)
+        raise
+
+
 def _cli() -> None:
     parser = argparse.ArgumentParser(description="Manage MCP access tokens")
     sub = parser.add_subparsers(dest="cmd", required=True)
     create = sub.add_parser("create", help="Create a new personal token")
     create.add_argument("--name", required=True, help="Owner, e.g. firstname.lastname")
     create.add_argument("--role", choices=ROLES, default="read")
+    create.add_argument("--output", type=Path, help="New private credential file")
     create.add_argument(
         "--days", type=int, default=90, help="Validity in days, 0 = unlimited"
     )
@@ -227,9 +255,8 @@ def _cli() -> None:
     args = parser.parse_args()
 
     if args.cmd == "create":
-        token = create_token(args.name, args.role, args.days)
-        print("Token (shown only now - share it securely):")
-        print(token)
+        export_token(args.name, args.role, args.days, args.output)
+        print("Token created in a private file; see docs/setup-security.md.")
     elif args.cmd == "list":
         for t in _read_all(tokens_path()):
             state = "revoked" if t["revoked"] else "active"

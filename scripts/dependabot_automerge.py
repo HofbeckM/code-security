@@ -58,9 +58,39 @@ class GitHub:
                 "Accept": "application/vnd.github+json",
             }
         )
+        self.sync_session = None
+        if token := os.getenv("GH_SYNC_TOKEN"):
+            self.sync_session = requests.Session()
+            self.sync_session.headers.update(
+                {
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                }
+            )
 
     def call(self, method, path, data=None):
-        response = self.session.request(
+        return self._request(self.session, method, path, data)
+
+    def sync_call(self, method, path, data=None):
+        """Use the separate app only for signed normalization and branch updates."""
+        if self.sync_session is None:
+            raise NotEligible(
+                "Configure the repository-scoped dependency GitHub App first"
+            )
+        if (method, path) != ("POST", "/graphql") and not (
+            method == "PUT"
+            and re.fullmatch(
+                rf"/repos/{re.escape(self.repo)}/pulls/\d+/update-branch", path
+            )
+        ):
+            raise NotEligible(
+                "The synchronization credential cannot perform this operation"
+            )
+        return self._request(self.sync_session, method, path, data)
+
+    @staticmethod
+    def _request(session, method, path, data):
+        response = session.request(
             method,
             "https://api.github.com" + path,
             json=data,
@@ -504,8 +534,10 @@ def maintain(github, pr, policy, default_branch):
     ):
         raise NotEligible("Default branch advanced; wait for the next controller run")
     if pr.get("mergeable_state") == "behind":
-        github.repo_call(
-            "PUT", f"/pulls/{number}/update-branch", {"expected_head_sha": sha}
+        github.sync_call(
+            "PUT",
+            f"/repos/{github.repo}/pulls/{number}/update-branch",
+            {"expected_head_sha": sha},
         )
         return
     files = github.pages(f"/pulls/{number}/files")
@@ -605,7 +637,7 @@ def commit_changes(github, pr, additions):
         "mutation($input:CreateCommitOnBranchInput!){"
         "createCommitOnBranch(input:$input){commit{oid}}}"
     )
-    result = github.call(
+    result = github.sync_call(
         "POST",
         "/graphql",
         {
@@ -620,8 +652,8 @@ def commit_changes(github, pr, additions):
                     "message": {
                         "headline": "chore: synchronize dependency pins",
                         "body": (
-                            "Signed-off-by: github-actions[bot] "
-                            "<41898282+github-actions[bot]@users.noreply.github.com>"
+                            "Automated dependency-only synchronization "
+                            "by the installed GitHub App."
                         ),
                     },
                     "fileChanges": {"additions": additions},
@@ -634,23 +666,45 @@ def commit_changes(github, pr, additions):
     return result["data"]["createCommitOnBranch"]["commit"]["oid"]
 
 
+def native_tests_passed(runs, pr, sha):
+    """Dispatched branch checks cannot replace native PR workflows or approval."""
+    latest = {}
+    repo_id = pr["head"]["repo"]["id"]
+    for run in runs:
+        if run.get("event") != "pull_request" or run.get("head_sha") != sha:
+            continue
+        associated = any(
+            item.get("number") == pr["number"]
+            and item.get("head", {}).get("sha") == sha
+            and item.get("head", {}).get("repo", {}).get("id") == repo_id
+            and item.get("base", {}).get("repo", {}).get("id") == repo_id
+            and item.get("base", {}).get("ref") == pr["base"]["ref"]
+            for item in run.get("pull_requests", [])
+        )
+        if associated and (
+            run["path"] not in latest or run["id"] > latest[run["path"]]["id"]
+        ):
+            latest[run["path"]] = run
+    return all(
+        (run := latest.get(f".github/workflows/{workflow}.yml"))
+        and run["status"] == "completed"
+        and run["conclusion"] == "success"
+        for workflow in ("ci", "integration", "codeql")
+    )
+
+
 def finish_update(github, pr, sha, policy, default_branch):
-    """Dispatch CI explicitly, then approve and merge only the tested SHA."""
+    """Require native PR tests, then approve and merge only the tested SHA."""
     number = pr["number"]
     runs = github.repo_call("GET", f"/actions/runs?head_sha={sha}&per_page=100")[
         "workflow_runs"
     ]
-    for workflow in ("ci.yml", "integration.yml", "codeql.yml"):
-        if not any(
-            r["path"] == f".github/workflows/{workflow}"
-            and r["event"] == "workflow_dispatch"
-            for r in runs
-        ):
-            github.repo_call(
-                "POST",
-                f"/actions/workflows/{workflow}/dispatches",
-                {"ref": pr["head"]["ref"]},
-            )
+    if not native_tests_passed(runs, pr, sha):
+        print(
+            f"#{number}: waiting for native PR workflows; "
+            "see docs/dependency-updates.md"
+        )
+        return
     checks = github.repo_call("GET", f"/commits/{sha}/check-runs?per_page=100")[
         "check_runs"
     ]

@@ -1249,15 +1249,16 @@ def harden_process(args: argparse.Namespace) -> None:
     plain = secret_inputs.plain_variables()
     try:
         secret_inputs.load(args.secrets_file)
-    except secret_inputs.SecretInputError as exc:
-        logger.error("Secrets: %s", exc)
+    except secret_inputs.SecretInputError:
+        logger.error(
+            "Private credential input rejected; check file type, permissions and format"
+        )
         sys.exit(1)
     if plain:
         logger.warning(
-            "%s in the environment of the scan step: a build can read them from "
+            "Credentials in the scan step environment can be read by a build from "
             "the process that started this one; hand them over as files instead "
-            "(--secrets-file, <NAME>_FILE)",
-            ", ".join(plain),
+            "(--secrets-file, <NAME>_FILE)"
         )
 
 

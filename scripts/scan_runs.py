@@ -41,6 +41,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from scripts.config_manager import ConfigManager, RepositoryConfig
+from utils.private_files import open_private
 
 logger = logging.getLogger("scan-runs")
 # Without its own level the logger inherits WARNING from the root logger and
@@ -97,10 +98,10 @@ def open_lock_file(path: Path):
     """
     Opens a lock file read-only (flock does not need write permissions).
 
-    Worker (root) and MCP server (unprivileged) share the locks; a file
-    created by the worker would otherwise be unusable for the MCP server.
+    All participating services use the configured deployment UID. Legacy
+    root-owned locks require an ownership migration, not broader permissions.
     """
-    fd = os.open(path, os.O_RDONLY | os.O_CREAT, 0o664)
+    fd = open_private(path, os.O_RDONLY | os.O_CREAT)
     return os.fdopen(fd, "rb")
 
 

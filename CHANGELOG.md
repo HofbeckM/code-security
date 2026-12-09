@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Dependency maintenance uses completed workflow events, its schedule or manual
+  dispatch instead of a blocked `pull_request_target` trigger; the app token
+  action uses its current Client ID input.
 - Use Dependabot's dedicated `docker-compose` ecosystem for root and end-to-end
   Compose files; keep Dockerfile updates under `docker`. This fixes the updater's
   missing-manifest error and is covered by configuration-generation tests.

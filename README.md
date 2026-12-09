@@ -575,10 +575,12 @@ normalize central pins and merge stable minor, patch and digest updates only
 after **all 21 required checks pass on the exact commit**. It validates bot
 identity, dependency-only changes and public Docker Hub/GHCR references, without
 sending workflow credentials to registries. Unattended normalization needs a
-private GitHub App installed only on this repository: `DEPENDABOT_APP_ID` is an
-Actions variable and `DEPENDABOT_APP_PRIVATE_KEY` an Actions secret. Its short-lived
-token makes signed synchronization commits; the separate workflow token reviews
+private GitHub App installed only on this repository: `DEPENDABOT_APP_CLIENT_ID`
+is an Actions variable and `DEPENDABOT_APP_PRIVATE_KEY` an Actions secret. Its
+short-lived token makes signed synchronization commits; the separate workflow token reviews
 and merges only after native PR workflows and all required checks succeed.
+Maintenance starts after completed CI, Integration or CodeQL runs, on its schedule,
+or manually; it does not require the restricted `pull_request_target` event.
 Without the app, changes requiring synchronization stay open for a maintainer.
 Dispatched branch tests do not replace GitHub's PR workflow approval gate.
 Failed checks leave the PR open. Required repository permissions/rules and the first real update

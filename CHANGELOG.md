@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Use Dependabot's dedicated `docker-compose` ecosystem for root and end-to-end
+  Compose files; keep Dockerfile updates under `docker`. This fixes the updater's
+  missing-manifest error and is covered by configuration-generation tests.
 - Optional private GitHub App for signed dependency synchronization and native
   PR tests; separate review/merge credentials and no blanket branch-rule bypass.
   Installation and secret configuration are required before unattended updates.

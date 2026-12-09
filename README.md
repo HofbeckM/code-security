@@ -568,6 +568,8 @@ Python application dependencies use `uv.lock`; Airflow has a separate hashed
 lock to keep orchestration and scanner dependencies independent.
 
 Dependabot opens updates for its configured Python, Docker and Actions areas.
+Dockerfiles use its `docker` ecosystem; Compose files use the dedicated
+`docker-compose` ecosystem, including the end-to-end test stack.
 In this repository, the trusted default-branch maintenance workflow can
 normalize central pins and merge stable minor, patch and digest updates only
 after **all 21 required checks pass on the exact commit**. It validates bot

@@ -1,5 +1,8 @@
 # CodeAnalytics
 
+Current release: **[v0.1.0](https://github.com/HofbeckM/code-security/releases/tag/v0.1.0)**
+(initial development). See the [changelog](CHANGELOG.md).
+
 [Configuration](config/README.md) · [Secure setup](docs/setup-security.md) · [Architecture](docs/architecture.md) · [Upgrade guide](docs/upgrading.md) · [Known limitations](docs/known-limitations.md)
 
 Self-hosted security scanning for Git repositories with ticket management and
@@ -607,6 +610,22 @@ this setup. Self-hosting and execution in other/private projects need their own
 resource and cost review. See [repository settings](docs/repository-settings.md).
 
 ## Development and releases
+
+Versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html):
+project and runtime metadata use `0.1.0`, Git tags use `v0.1.0`, release titles
+use `CodeAnalytics v0.1.0`, and changelog dates use `YYYY-MM-DD` following
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+During initial `0.y.z` development, new features and breaking CLI, configuration,
+MCP or pipeline-interface changes increment the minor version; compatible fixes
+increment the patch version. These interfaces are not yet a stable 1.0 API.
+
+For a release, update `pyproject.toml` and `scripts.__version__`, refresh the
+project entry in `uv.lock`, and move the reviewed changelog entries from
+`Unreleased` to a dated version section. Merge the release preparation only
+after all required checks pass, then create the GitHub release and `vX.Y.Z` tag
+on that exact verified commit. Published tags are not moved or reused; subsequent
+changes receive a new version. GitHub supplies the versioned source archives;
+container publication uses the separate manual workflow described below.
 
 ```bash
 make install-dev     # uv sync --frozen --all-extras

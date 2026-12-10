@@ -1,6 +1,6 @@
 [project]
 name = "codeanalytics"
-version = "1.0.0"
+version = "0.1.0"
 description = "Self-hosted security scanning for Git repositories with ticket sync (Faraday, GitHub Issues, DefectDojo) and an MCP server for AI triage"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -19,7 +19,7 @@ policy:
       graph.'
 images:
   airflow: apache/airflow:3.4.0-python3.12@sha256:818f94affc5bd7ce0be0cc04f2ace09aa8382e65190a73a08881229ff32700cb
-  python: python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+  python: python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
   docker_cli: docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
   ubuntu: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
   nginx: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
@@ -111,6 +111,6 @@ arguments:
   scanners/osv/Dockerfile:
     OSV_SCANNER_VERSION: 2.7.1
 development:
-  python: 3.15.2
+  python: 3.15.3
   node: 26.14.0
   uv: 0.13.10

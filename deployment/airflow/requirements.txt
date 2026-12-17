@@ -39,7 +39,7 @@ apache-airflow==3.4.0 \
     --hash=sha256:3d58ee1725712299658f3b453cab9a74391f4e80555fe3843b16b02a90b63c21 \
     --hash=sha256:831e2c96654720944ec2a73df285524cbee84403a1175b89aa341bb10d3be754
     # via
-    #   -r deployment/airflow/requirements.in
+    #   -r requirements.in
     #   apache-airflow-providers-common-compat
     #   apache-airflow-providers-common-io
     #   apache-airflow-providers-common-sql
@@ -77,20 +77,20 @@ apache-airflow-providers-common-sql==3.1.0 \
 apache-airflow-providers-fab==3.11.1 \
     --hash=sha256:23889338bb3eba4e0fbed504bcd9c6e2227650e433d1dea68f02fb45638c161d \
     --hash=sha256:c892612dde88bc473d2af943a5d809b9b1afb5045a73493cdedfbc90b120635d
-    # via -r deployment/airflow/requirements.in
+    # via -r requirements.in
 apache-airflow-providers-postgres==7.1.2 \
     --hash=sha256:60d1c8307a356282c89d82f083ee85c4328fe5cd4aa18be08bddf2b96c05c194 \
     --hash=sha256:c7bd2cb4b4d44638abb43fa99635b1c7d46badb0ce048c31356687f8b4a9a0a2
-    # via -r deployment/airflow/requirements.in
+    # via -r requirements.in
 apache-airflow-providers-smtp==3.2.2 \
     --hash=sha256:afd076560e4593b3af3caa5a45b61c8e91d6e9497791212e7b84d26bd21f38ae \
     --hash=sha256:bddbfcf118e77e4ab01f95bc48504a7fc31e5b13c682ddd5699b7b49ce40deec
     # via apache-airflow-core
-apache-airflow-providers-standard==1.22.0 \
-    --hash=sha256:22ec1f5b3233703b982d97f112ede9595b51239f4adcadba0379b9ef070fa87e \
-    --hash=sha256:d88c232fa32b26b29ef4a81ba7e6502ac6b60eb0e929f6511a641f6df31a6453
+apache-airflow-providers-standard==1.22.1 \
+    --hash=sha256:7da98fa7ecaa4184fe35fc952aae480b67b03eee2ebc3cbd5824ed2e87acdde0 \
+    --hash=sha256:bdae65101ccd0297ccca3eb44106049d14f593f8b41f298948bcce7fd820e4a3
     # via
-    #   -r deployment/airflow/requirements.in
+    #   -r requirements.in
     #   apache-airflow-core
 apache-airflow-task-sdk==1.4.0 \
     --hash=sha256:714b5ecc3ab800f97fdc0667160434bc22b199b1c1abfb3b2df8c99e2a8abf54 \
@@ -98,7 +98,7 @@ apache-airflow-task-sdk==1.4.0 \
     # via
     #   apache-airflow
     #   apache-airflow-core
-apispec==6.10.1 \
+apispec[yaml]==6.10.1 \
     --hash=sha256:3fd9a4b624dfabf3a9d25610c0fcb743ac8e66495037d914ee3977ec4bf0386b \
     --hash=sha256:46896cb0cab23b4e853e528528937719739f836358832bb8610edd14db1d9c01
     # via flask-appbuilder
@@ -248,7 +248,6 @@ certifi==2026.11.20 \
     --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
     --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e
     # via
-    #   -c (workspace)
     #   httpcore
     #   httpx
     #   requests
@@ -638,13 +637,13 @@ email-validator==2.4.0 \
     # via
     #   fastapi
     #   flask-appbuilder
-fastapi==0.165.2 \
+fastapi[standard-no-fastapi-cloud-cli]==0.165.2 \
     --hash=sha256:152bb705f68001b485d84082cd542b33629515ec6c17038e4bc868581de8a8c1 \
     --hash=sha256:ffafd88c235d7b710f37f4192ad1cb66ec893ca58dc4af7df7d40914ea703f16
     # via
     #   apache-airflow-core
     #   cadwyn
-fastapi-cli==0.0.34 \
+fastapi-cli[standard-no-fastapi-cloud-cli]==0.0.34 \
     --hash=sha256:4a1185b66308c7543e98957426a8ecd205d58853514cb9a68c78066f2e6e467b \
     --hash=sha256:7eeb74cf83edd75d22a9289713db03d8a0be3ed7a8daa48a3703a12d4f2a4615
     # via fastapi
@@ -1060,10 +1059,6 @@ jsonschema-specifications==2025.9.1 \
     --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe \
     --hash=sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d
     # via jsonschema
-lazy-importer==0.1.0 \
-    --hash=sha256:b2e296716ce015c0cd80e57b940e52727c5b934b34b8656d5ce06bdd0ee5fbdd \
-    --hash=sha256:bd93fab7bef18e842eea02b839410954d37889140dc64ca4d9680aec6880c739
-    # via importlib-metadata
 lazy-object-proxy==1.13.1 \
     --hash=sha256:008ce860b444fbbbb72decf7461be23e4167440cd579b458c57529399378fcfb \
     --hash=sha256:0430764a88d9ec2c8a4df2d0a6d4702b67bc53b471e56744f4c5b86a1ae67bde \
@@ -1598,7 +1593,7 @@ opentelemetry-api==1.46.1 \
     #   opentelemetry-exporter-otlp-proto-http
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
-opentelemetry-exporter-http-transport==0.67b1 \
+opentelemetry-exporter-http-transport[requests]==0.67b1 \
     --hash=sha256:2e55ea4688b72b235959863f049d086028cf07adbcae7b7f92921bba19080645 \
     --hash=sha256:6033e0c5e4bbd071027c35d0672e007212442d4000581161bb68ebc1c92c58a6
     # via opentelemetry-exporter-otlp-proto-http
@@ -1809,7 +1804,7 @@ psutil==7.2.2 \
     # via
     #   apache-airflow-core
     #   apache-airflow-task-sdk
-psycopg==3.3.10 \
+psycopg[binary]==3.3.10 \
     --hash=sha256:29583a16c32c3472839df753e4297ce1b02511b3b0204d7f8e90c53de6a1d972 \
     --hash=sha256:a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440
     # via apache-airflow-providers-postgres
@@ -2159,9 +2154,7 @@ python-dotenv==1.2.4 \
 python-multipart==0.0.34 \
     --hash=sha256:b998ae90ca6e1e363261ce2e0e230281b8af53867b757970abd69ee9edcd843a \
     --hash=sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91
-    # via
-    #   -c (workspace)
-    #   fastapi
+    # via fastapi
 python-slugify==9.2.1 \
     --hash=sha256:6fc4952279d6f757f4d1a3f4818a2a712d17aeaa38e5123a44bda56df81fe37c \
     --hash=sha256:e8632a79ae1acda22ce0fc0d57e996dcd996fcb8fab6e4bfdf94c60ad7bfa0d8
@@ -2530,7 +2523,7 @@ sniffio==1.3.1 \
     --hash=sha256:2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2 \
     --hash=sha256:f4324edc670a0f49750a81b895f35c3adb843cca46f0530f79fc1babb23789dc
     # via greenback
-sqlalchemy==2.1.10 \
+sqlalchemy[asyncio]==2.1.10 \
     --hash=sha256:00be316a58033765b73b1a863275a973c14c21e0ea0800cca0c7e82f5ef4132c \
     --hash=sha256:00e8ad332db1bee2f77141aade7a216355359e78707cbfec50b57de0235a35ea \
     --hash=sha256:03096bcc6a05bb25b34ff6f8c33eb2a6289b613761845f5ee7b3e6e80eac901f \
@@ -2669,7 +2662,6 @@ typing-extensions==4.16.0 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
     # via
     #   alembic
-    #   anyio
     #   apache-airflow-core
     #   apache-airflow-task-sdk
     #   cadwyn
@@ -2678,23 +2670,18 @@ typing-extensions==4.16.0 \
     #   fastapi
     #   flask-limiter
     #   grpcio
-    #   httpx2
     #   limits
     #   opentelemetry-api
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
-    #   psycopg
     #   pydantic
     #   pydantic-core
     #   pydantic-extra-types
     #   pydantic-settings
-    #   referencing
     #   rich-toolkit
     #   sqlalchemy
-    #   starlette
-    #   svcs
     #   typing-inspection
 typing-inspection==0.4.5 \
     --hash=sha256:7f16c411e7930dc79596d42ab44672a3fe5f60eb34b781a1647e7872363120c7 \
@@ -2723,7 +2710,7 @@ uuid6==2025.0.1 \
     --hash=sha256:80530ce4d02a93cdf82e7122ca0da3ebbbc269790ec1cb902481fa3e9cc9ff99 \
     --hash=sha256:cd0af94fa428675a44e32c5319ec5a3485225ba2179eefcf4c3f205ae30a81bd
     # via apache-airflow-core
-uvicorn==0.56.0 \
+uvicorn[standard]==0.56.0 \
     --hash=sha256:060a22a20146effda0dc29a84b500504a5645f357b796f2e53c075b39c3ca440 \
     --hash=sha256:978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d
     # via

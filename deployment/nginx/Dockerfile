@@ -13,7 +13,7 @@
 # entirely as user nginx instead of with a root master: PID file in /tmp, the
 # temp directories belong to nginx. Port 80 remains usable because Docker
 # sets net.ipv4.ip_unprivileged_port_start to 0 in the container.
-FROM nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+FROM nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 
 RUN sed -i 's|https://|http://|g' /etc/apk/repositories \
     && apk upgrade --no-cache brotli-libs \

@@ -7,7 +7,7 @@
 # socket; the worker uses private RPC. No dockerd, containerd or runc is needed.
 # CVE reports for this tag only affect the build stage: only this one binary
 # ends up in the final image, no package of this base image.
-FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
+FROM docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967 AS docker-cli
 
 # Python environment exactly per uv.lock (pyproject.toml is the source of
 # truth). uv is only needed in this stage; only the finished venv ends up in

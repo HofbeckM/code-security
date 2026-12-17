@@ -1,5 +1,5 @@
 # Airflow and scanner dependencies live in separate locked environments.
-FROM apache/airflow:3.4.0-python3.12@sha256:818f94affc5bd7ce0be0cc04f2ace09aa8382e65190a73a08881229ff32700cb
+FROM apache/airflow:3.4.1-python3.12@sha256:b988b8debfe3aa993395fb5d276547e50c0e4dd38f53ecac457cb38586b8e3e7
 USER root
 COPY deployment/certs/ /usr/local/share/ca-certificates/
 RUN update-ca-certificates \

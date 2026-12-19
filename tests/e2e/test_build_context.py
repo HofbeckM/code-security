@@ -15,7 +15,10 @@ def test_root_build_context_excludes_private_local_state(tmp_path):
     if shutil.which("docker") is None:
         pytest.skip("Docker is unavailable")
     available = subprocess.run(
-        ["docker", "info"], capture_output=True, check=False, timeout=120
+        ["docker", "info", "--format", "{{.ServerVersion}}"],
+        capture_output=True,
+        check=False,
+        timeout=120,
     )
     if available.returncode:
         pytest.skip("Docker daemon is unavailable")

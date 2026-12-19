@@ -303,9 +303,10 @@ def test_grouped_codeql_update_synchronizes_template(monkeypatch):
         item["path"]: base64.b64decode(item["contents"]).decode() for item in changes
     }
     assert not any(name.startswith(".github/workflows/") for name in updated)
-    assert f"github/codeql-action/upload-sarif@{'b' * 40} # {target}" in updated[
-        "templates/github/testcenter-scan.yml"
-    ]
+    assert (
+        f"github/codeql-action/upload-sarif@{'b' * 40} # {target}"
+        in updated["templates/github/testcenter-scan.yml"]
+    )
 
 
 def test_airflow_lock_compiles_from_trusted_seed(tmp_path, monkeypatch):

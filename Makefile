@@ -197,8 +197,9 @@ mcp-audit: ## Shows the latest MCP audit entries (who called which tool)
 # Development Commands
 # =============================================================================
 
-lock: ## Updates uv.lock after changes to pyproject.toml (exact versions for images and SCA scans)
+lock: ## Updates project and agent locks after dependency changes
 	mise exec -- uv lock
+	mise exec -- uv export --frozen --no-dev --no-emit-project --no-header --format requirements-txt --output-file agent/requirements.lock
 
 install: ## Installs all Python dependencies exactly per uv.lock into .venv
 	mise exec -- uv sync --frozen --all-extras --no-dev

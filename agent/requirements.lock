@@ -136,9 +136,9 @@ click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37 \
     --hash=sha256:9bbfada76703fd1d784b83eea012e3e8c6a001a876543ef104fa56aaaeb072b4
     # via arq
-croniter==7.0.0 \
-    --hash=sha256:92090bce3cef195a037a46b78430c4cdd6250e90671d9d7dcd9e486147daaca4 \
-    --hash=sha256:a0b2568303c774f6a4ea2d4ce2e72b1ee911029c7070d64a1befe05cdb107f5a
+croniter==8.0.0 \
+    --hash=sha256:ab1609fab7e4f2f79c20d0ec1c4cd498d757171fd0408901b1ee4e5839073cb7 \
+    --hash=sha256:db08329d111d4f2d1e9265427430f3f885336d97fdf82635c9913e8fabc651bf
     # via codeanalytics
 hiredis==3.5.0 \
     --hash=sha256:0037e3af5f457d47d29eb3dda70302758385670a3378be7daf8c5049403a172f \

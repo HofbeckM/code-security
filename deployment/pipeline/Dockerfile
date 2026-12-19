@@ -13,9 +13,9 @@ FROM docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235
 # truth). uv is only needed in this stage; only the finished venv ends up in
 # the final image. Extra "scanners": pip-check-reqs and vulture for the
 # unused_deps scan.
-FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS python-deps
+FROM python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS python-deps
 
-ARG UV_VERSION=0.13.10
+ARG UV_VERSION=0.13.15
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_SYSTEM_CERTS=1 \
     UV_COMPILE_BYTECODE=1 \
@@ -29,7 +29,7 @@ RUN update-ca-certificates \
     && pip install --no-cache-dir "uv==${UV_VERSION}" \
     && uv sync --frozen --no-dev --extra scanners --no-cache
 
-FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
 LABEL maintainer="DevSecOps Team"
 LABEL description="Pipeline orchestrator for security scans"

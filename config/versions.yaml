@@ -34,7 +34,7 @@ images:
   dependency_check: owasp/dependency-check:13.0.0@sha256:0e8f69ad5b00d62000937f4e57189812343f6903d9c83ee712012d51542a020a
   sonar_scanner: sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84
   zap: zaproxy/zap-stable:20261129@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
-  faraday: faradaysec/faraday:5.26.0@sha256:1908fae8881332baaf888359db5e0f790829476ecf44e8999a6d1646a668659a
+  faraday: faradaysec/faraday:5.26.1@sha256:a0bb868eb5628a7019af7992548df95176c6e218b434f27672ca50349a45f2cb
   defectdojo_django: defectdojo/defectdojo-django:3.6.1@sha256:5ffb5a9f1057d894f373e3be6bc13872d5cf206a36841e1200dbc15a33965198
   defectdojo_nginx: defectdojo/defectdojo-nginx:3.6.1@sha256:3e18dbd268c37e58153d6b43474ac444a0d925b747d05bd16b8ad35fb7fb3511
   osv: ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde

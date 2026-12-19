@@ -1,5 +1,8 @@
 # Credentials and network access
 
+For a complete local ARQ installation with persistent DefectDojo on Windows,
+see the [WSL deployment notes](local-wsl.md).
+
 Root Docker build contexts use an allowlist in `.dockerignore`. Local env files,
 credentials, cloned repositories, reports, runtime data and backups are excluded,
 including registry credentials under `deployment/trivy/docker/`. Public CA

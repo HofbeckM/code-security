@@ -12,7 +12,7 @@ import time
 import requests
 
 # ZAP API configuration
-ZAP_HOST = os.getenv("ZAP_HOST", "localhost")
+ZAP_HOST = os.getenv("ZAP_HOST", "127.0.0.1")
 ZAP_PORT = os.getenv("ZAP_PORT", "8090")
 # The ZAP daemon only runs in the internal Docker network, hence http by default.
 # Switch to https when connecting over an untrusted network.
@@ -46,17 +46,18 @@ def zap_request(endpoint: str, params: dict | None = None) -> dict:
     if params is None:
         params = {}
 
-    params["apikey"] = ZAP_API_KEY
-
     url = f"{ZAP_SCHEME}://{ZAP_HOST}:{ZAP_PORT}/{endpoint}"
 
     try:
-        response = requests.get(url, params=params, timeout=30)
+        response = requests.get(
+            url, params=params, headers={"X-ZAP-API-Key": ZAP_API_KEY}, timeout=30
+        )
         response.raise_for_status()
         return response.json()
-    except requests.RequestException as e:
-        print(f"ZAP API Error: {e}")
-        return {"error": str(e)}
+    except requests.RequestException:
+        # Exception messages may contain a request URL or reflected credentials.
+        print("ZAP API request failed")
+        return {"error": "ZAP API request failed"}
 
 
 def wait_for_zap() -> bool:

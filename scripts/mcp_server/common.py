@@ -1,5 +1,6 @@
 """Shared MCP server helpers: time specs, validation, repo resolution."""
 
+import os
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -185,7 +186,16 @@ def clamp(value: int, low: int, high: int) -> int:
 def next_runs(cron_expr: str, count: int = 1) -> list[str]:
     """Next cron times (container time = UTC, as in the ARQ worker)."""
     try:
-        itr = croniter(cron_expr, utc_now())
+        executor = os.getenv("MCP_SCAN_EXECUTOR", "arq").strip().lower()
+        # ARQ intersects day-of-month and weekday constraints. Airflow has
+        # its own croniter 7 lock; preserve its wildcard-step behavior while
+        # the application uses croniter 8.
+        itr = croniter(
+            cron_expr,
+            utc_now(),
+            day_or=executor != "arq",
+            implement_cron_bug=executor == "airflow",
+        )
         return [
             itr.get_next(type(utc_now())).isoformat(timespec="minutes")
             for _ in range(count)

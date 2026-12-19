@@ -11,7 +11,7 @@ import yaml
 from scripts import findings as findings_mod
 from scripts import scan_runs
 from scripts.config_manager import RepositoryConfig
-from scripts.mcp_server import config_store
+from scripts.mcp_server import common, config_store
 from scripts.mcp_server.common import parse_when
 
 CONFIG = """\
@@ -126,6 +126,41 @@ def test_parse_when_relative_and_absolute():
     assert parse_when(None) is None
     with pytest.raises(ValueError):
         parse_when("last week")
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("0 12 * * 6", "2026-12-05T12:00+00:00"),
+        ("0 3 * * 1-5", "2026-12-01T03:00+00:00"),
+        ("0 0 */5 * 0-6", "2026-12-06T00:00+00:00"),
+        ("0 0 13 * 5", "2027-08-13T00:00+00:00"),
+        ("*/15 * * * *", "2026-12-01T01:15+00:00"),
+    ],
+)
+def test_arq_schedule_preview_matches_worker(monkeypatch, expression, expected):
+    """Croniter's major upgrade must not change ARQ's actual schedule."""
+    # Worker import initializes runtime configuration, so keep it out of
+    # test collection and unrelated MCP unit tests.
+    # pylint: disable=import-outside-toplevel
+    from arq.cron import next_cron
+
+    from scripts.arq_worker import cron_expr_to_kwargs
+
+    now = datetime(2026, 12, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr(common, "utc_now", lambda: now)
+    monkeypatch.setenv("MCP_SCAN_EXECUTOR", "arq")
+    actual = next_cron(now, **cron_expr_to_kwargs(expression))
+    assert actual.isoformat(timespec="minutes") == expected
+    assert common.next_runs(expression) == [expected]
+
+
+def test_airflow_schedule_preview_preserves_locked_croniter_semantics(monkeypatch):
+    """Airflow still uses croniter 7 in its separate vendor environment."""
+    monkeypatch.setattr(common, "utc_now", lambda: datetime(2026, 12, 1, 1, tzinfo=UTC))
+    monkeypatch.setenv("MCP_SCAN_EXECUTOR", "airflow")
+    assert common.next_runs("0 0 */5 * 0-6") == ["2026-12-06T00:00+00:00"]
+    assert common.next_runs("0 0 13 * 5") == ["2026-12-04T00:00+00:00"]
 
 
 def test_cancelled_run_is_not_executed(tmp_path, monkeypatch):

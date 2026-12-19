@@ -27,6 +27,8 @@ dependencies = [
     "python-dotenv>=1.1.0",
     "croniter>=6.0.0",
     "arq>=0.26.3",
+    # scripts.dependabot_automerge imports packaging directly.
+    "packaging>=26.4",
 ]
 
 [project.optional-dependencies]
@@ -43,7 +45,6 @@ mcp = [
 
 [dependency-groups]
 dev = [
-    "packaging>=26.4",
     "black>=25.1.0",
     "jsonschema>=4.23.0",
     "mypy>=1.15.0",

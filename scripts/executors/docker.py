@@ -243,7 +243,7 @@ class DockerExecutor(Executor):
                 "docker",
                 "exec",
                 "-e",
-                "ZAP_HOST=localhost",
+                "ZAP_HOST=127.0.0.1",
                 "-e",
                 "ZAP_PORT=8080",
                 SCANNER_CONTAINERS["zap"],

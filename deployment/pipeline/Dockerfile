@@ -91,7 +91,11 @@ RUN TARBALL="node-v${NODE_VERSION}-linux-x64.tar.gz" \
         --no-same-owner --exclude=CHANGELOG.md --exclude=README.md \
     && rm "/tmp/${TARBALL}" \
     && npm install -g depcheck@1.4.7 \
-    && npm cache clean --force
+    && npm cache clean --force \
+    # Package installation belongs to the build stage. Keep Node and depcheck,
+    # but omit npm's unused dependency tree from the running worker/broker.
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 # Working directory
 WORKDIR /workspace

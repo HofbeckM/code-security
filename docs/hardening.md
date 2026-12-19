@@ -30,6 +30,12 @@
 
 ## Migration notes
 
+The pipeline image retains Node and the installed depcheck scanner, but removes
+npm/npx/corepack after the build. Runtime scans use the installed CLI directly;
+installing project packages belongs in an isolated build environment. This
+removes unused package-manager dependencies from the worker and broker without
+hiding their remaining installed packages from image scans.
+
 - Report directories left behind by earlier root containers belong to root. Fix once with
   `sudo chown -R "$(id -u):$(id -g)" reports` (or remove the affected project directory).
 - The trivy cache moved to the volume `trivy_cache_scanner` (mounted at `/cache/trivy`, writable

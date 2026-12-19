@@ -10,7 +10,7 @@ credential copies with ACLs. Never commit workstation overlays or credentials.
 
 Initialize fresh credentials as described in [setup security](setup-security.md).
 Use the existing base and local Compose files plus a private override for absolute
-Linux runtime paths. Set `COMPOSE_PROFILES=sonarqube,dependency-check,zap,reports`
+Linux runtime paths. Set `COMPOSE_PROFILES=mcp,sonarqube,dependency-check,zap,reports`
 when all optional scanners and the reports server are required. ARQ is the
 default; do not append the Airflow overlay for an ARQ deployment.
 

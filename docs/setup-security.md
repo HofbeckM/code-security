@@ -74,6 +74,14 @@ loopback API allowlist and a required key. Its local host-port mapping is remove
 The broker runs the fixed scanner script inside ZAP, where loopback remains
 reachable. Other containers cannot directly drive its API. The health probe
 reads the key from the container environment and sends it in a header.
+The scan wrapper also authenticates with a header and omits request exception
+details from diagnostics. It uses IPv4 loopback, serializes access to the
+automation daemon and creates a separate named session per target run. The
+daemon is reserved for automation; do not share its session with interactive
+work. Reports are written only after passive processing completes. Failed scan
+starts, unavailable status/alerts and incomplete configured authentication fail
+the scan instead of producing an empty success report. Session files stay under
+ZAP's writable home; retain the generated reports for durable history.
 
 Worker and Trivy have no Docker socket. Only the semantic Unix broker has host
 daemon authority. It is more restrictive than an HTTP socket proxy that allows

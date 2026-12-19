@@ -127,11 +127,8 @@ def test_session_blocks_another_owner_until_it_finishes(monkeypatch, tmp_path):
     monkeypatch.setattr(zap_scan.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(zap_scan, "zap_request", lambda *_args: {"Result": "OK"})
     with (tmp_path / ".codeanalytics-scan.lock").open("a") as other:
-        with zap_scan.scan_session():
-            with pytest.raises(BlockingIOError):
-                zap_scan.fcntl.flock(
-                    other, zap_scan.fcntl.LOCK_EX | zap_scan.fcntl.LOCK_NB
-                )
+        with zap_scan.scan_session(), pytest.raises(BlockingIOError):
+            zap_scan.fcntl.flock(other, zap_scan.fcntl.LOCK_EX | zap_scan.fcntl.LOCK_NB)
         zap_scan.fcntl.flock(other, zap_scan.fcntl.LOCK_EX | zap_scan.fcntl.LOCK_NB)
         zap_scan.fcntl.flock(other, zap_scan.fcntl.LOCK_UN)
 

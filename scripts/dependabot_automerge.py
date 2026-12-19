@@ -389,6 +389,23 @@ def import_pins(root, modified, data, github):
                 imported_actions[pin[2]] = pin[3]
                 verify_action(github, pin)
                 data["actions"][pin[2]] = {"sha": pin[3], "version": pin[5]}
+    synchronize_codeql(data["actions"], imported_actions)
+
+
+def synchronize_codeql(actions, imported_actions):
+    """Keep the verified CodeQL release consistent across all action members."""
+    # CodeQL's actions exchange version-specific analysis state. Use the same
+    # verified release for every member, including copied pipeline templates.
+    codeql = [
+        name for name in imported_actions if name.startswith("github/codeql-action/")
+    ]
+    if codeql:
+        pin = actions[codeql[0]]
+        if any(actions[name] != pin for name in codeql):
+            raise NotEligible("Conflicting CodeQL Action versions")
+        for name in actions:
+            if name.startswith("github/codeql-action/"):
+                actions[name] = pin.copy()
 
 
 def verify_action(github, pin):
@@ -431,6 +448,19 @@ def refresh_locks(root, modified, data):
     if airflow.exists() and (
         any(p.startswith("deployment/airflow/") for p in modified)
     ):
+        # Dependabot may compile for a different Python version. Seed uv with
+        # the trusted lock, not the PR's requirements file (which can contain
+        # pip options, additional indexes or platform-incomplete pins).
+        lock = Path("deployment/airflow/requirements.txt")
+        if not any(
+            path in modified
+            for path in (
+                "deployment/airflow/requirements.in",
+                "deployment/airflow/Dockerfile",
+            )
+        ):
+            raise NotEligible("Airflow lock-only updates require manual review")
+        shutil.copyfile(ROOT / lock, root / lock)
         tag = (
             data["images"]["airflow"]
             .split("@")[0]
@@ -475,9 +505,13 @@ def refresh_locks(root, modified, data):
 
 
 def stable_requirements(old, new):
-    pattern = r"(?m)^([a-zA-Z0-9_.-]+)==([^\s;]+)"
+    pattern = r"(?m)^([a-zA-Z0-9_.-]+)(?:\[[^\]\n]+\])?==([^\s;]+)"
     before, after = [dict(re.findall(pattern, text)) for text in (old, new)]
     for name, value in after.items():
+        # Already reviewed vendor constraints may include beta releases (such
+        # as OpenTelemetry exporters). Only changes need a new stability check.
+        if before.get(name) == value:
+            continue
         version = Version(value)
         if version.is_prerelease or version.is_devrelease:
             raise NotEligible("Prerelease dependency requires review")

@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Python 3.15.3 images and interpreter, uv 0.13.15 (supports the new interpreter),
+  Airflow 3.4.1 with FAB 3.12.0 and standard provider 1.22.1, and matching
+  DefectDojo 3.6.1 test images.
+
+### Fixed
+
+- Group related Action updates and Airflow provider updates; compile Airflow's
+  dependency lock for Python 3.12 from trusted pins, retaining already reviewed
+  vendor preview dependencies. Require manual review of lock-only updates.
+
+### Security
+
+- Pin all CodeQL actions to v4.39.7, including the copied pipeline template,
+  addressing upstream advisory GHSA-r4rr-x8p7-qv2x.
+
 ## [0.1.0] - 2026-12-10
 
 Initial public development release. Interfaces may change before 1.0.0.

@@ -35,7 +35,14 @@ open_pull_requests_limit: 5
 #   - name: actions-minor-and-patch
 #     area: github-actions
 #     update_types: [minor, patch]
-groups: []
+groups:
+  # CodeQL init/analyze/upload must move together.
+  - name: actions-minor-and-patch
+    area: github-actions
+    update_types: [minor, patch]
+  - name: airflow-providers
+    area: airflow-python
+    update_types: [minor, patch]
 
 # Managed areas. `owner` is used with tool "both"; `dependabot` is the
 # Dependabot ecosystem (absent = Dependabot cannot update this area).

@@ -18,8 +18,8 @@ policy:
     redis: '5.3.1: arq 0.28.0 requires redis<6. Do not force redis 8.2 into that dependency
       graph.'
 images:
-  airflow: apache/airflow:3.4.0-python3.12@sha256:818f94affc5bd7ce0be0cc04f2ace09aa8382e65190a73a08881229ff32700cb
-  python: python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+  airflow: apache/airflow:3.4.1-python3.12@sha256:b988b8debfe3aa993395fb5d276547e50c0e4dd38f53ecac457cb38586b8e3e7
+  python: python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
   docker_cli: docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967
   ubuntu: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
   nginx: nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
@@ -35,7 +35,7 @@ images:
   sonar_scanner: sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84
   zap: zaproxy/zap-stable:20261129@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
   faraday: faradaysec/faraday:5.26.0@sha256:1908fae8881332baaf888359db5e0f790829476ecf44e8999a6d1646a668659a
-  defectdojo_django: defectdojo/defectdojo-django:3.5.400@sha256:a12f8fc37b7e2cb0b3d42d05d52f7d2dff9a8c9231f7311997f960f6e06dce29
+  defectdojo_django: defectdojo/defectdojo-django:3.6.1@sha256:5ffb5a9f1057d894f373e3be6bc13872d5cf206a36841e1200dbc15a33965198
   defectdojo_nginx: defectdojo/defectdojo-nginx:3.6.1@sha256:3e18dbd268c37e58153d6b43474ac444a0d925b747d05bd16b8ad35fb7fb3511
   osv: ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
   actionlint: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
@@ -65,14 +65,14 @@ actions:
     version: v4.8.0
     sha: 8aa5831fb8d48d8f76594c7ddde61ae58019f550
   github/codeql-action/upload-sarif:
-    version: v4.39.5
-    sha: 915412ff23e8b7659517e607487dbeae018f2934
+    version: v4.39.7
+    sha: 536ab0cf61cdc964bbc218ac93b5274e7c297b2c
   github/codeql-action/init:
-    version: v4.39.5
-    sha: 915412ff23e8b7659517e607487dbeae018f2934
+    version: v4.39.7
+    sha: 536ab0cf61cdc964bbc218ac93b5274e7c297b2c
   github/codeql-action/analyze:
-    version: v4.39.5
-    sha: 915412ff23e8b7659517e607487dbeae018f2934
+    version: v4.39.7
+    sha: 536ab0cf61cdc964bbc218ac93b5274e7c297b2c
 arguments:
   agent/Dockerfile:
     AZP_AGENT_VERSION: 5.282.0
@@ -97,20 +97,20 @@ arguments:
     NODE_VERSION: 26.14.0
     NODE_SHA256: 9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
   deployment/airflow/Dockerfile:
-    UV_VERSION: 0.13.10
+    UV_VERSION: 0.13.15
     NODE_VERSION: 26.14.0
     NODE_SHA256: a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c
   deployment/faraday/Dockerfile:
     REDIS_VERSION: 5.3.1
   deployment/pipeline/Dockerfile:
-    UV_VERSION: 0.13.10
+    UV_VERSION: 0.13.15
     NODE_VERSION: 26.14.0
     NODE_SHA256: a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c
   deployment/mcp/Dockerfile:
-    UV_VERSION: 0.13.10
+    UV_VERSION: 0.13.15
   scanners/osv/Dockerfile:
     OSV_SCANNER_VERSION: 2.7.1
 development:
-  python: 3.15.2
+  python: 3.15.3
   node: 26.14.0
-  uv: 0.13.10
+  uv: 0.13.15

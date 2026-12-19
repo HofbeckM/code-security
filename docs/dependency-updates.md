@@ -153,6 +153,17 @@ require manual review. Existing, unchanged vendor preview pins are retained.
 Python image updates may also require updating the pinned uv release when the
 new interpreter is not yet available in its managed-Python catalog.
 
+For a manually reviewed Python major upgrade, run `make lock` to refresh both
+`uv.lock` and `agent/requirements.lock` (including hashes), then run `make check`.
+The lock consistency test is intentional; a new version must not reach the
+application without the corresponding verified agent dependency.
+
+PostgreSQL 19 is not yet an approved replacement for the shared PostgreSQL 18
+pin: SonarQube Community Build documents PostgreSQL support through 18. Keep
+the production and disposable test database pins aligned until all consuming
+services support the new major and an 18-to-19 migration/restore is validated.
+Continue applying supported 18.x patch and digest updates.
+
 If synchronization changes files, the installed app creates a signed bot commit
 with an expected-head lease. Its token also updates branches that are behind the
 default branch. GitHub starts native CI, Integration and CodeQL PR workflows.

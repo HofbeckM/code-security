@@ -1,7 +1,7 @@
 # Faraday 5.26 already fixes the index route, command dispatch and recursive
 # Celery scheduling patched in the old 5.22 image. Keep the Redis credential
 # hook and non-root runtime; periodic maintenance now needs faraday-beat.
-FROM faradaysec/faraday:5.26.0@sha256:1908fae8881332baaf888359db5e0f790829476ecf44e8999a6d1646a668659a
+FROM faradaysec/faraday:5.26.1@sha256:a0bb868eb5628a7019af7992548df95176c6e218b434f27672ca50349a45f2cb
 
 USER root
 

@@ -11,12 +11,17 @@ All notable changes to this project are documented here. The format follows
 - Python 3.15.3 images and interpreter, uv 0.13.15 (supports the new interpreter),
   Airflow 3.4.1 with FAB 3.12.0 and standard provider 1.22.1, and matching
   DefectDojo 3.6.1 test images.
+- Croniter 8.0.0 for the application and agent; the separately locked
+  Airflow runtime remains on its vendor-resolved dependency set.
 
 ### Fixed
 
 - Group related Action updates and Airflow provider updates; compile Airflow's
   dependency lock for Python 3.12 from trusted pins, retaining already reviewed
   vendor preview dependencies. Require manual review of lock-only updates.
+- Keep both Python lockfiles synchronized with `make lock`; preview ARQ
+  schedules with its day/weekday intersection semantics and preserve the
+  Airflow wildcard-step behavior.
 
 ### Security
 

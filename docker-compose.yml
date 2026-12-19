@@ -163,7 +163,7 @@ services:
   faraday:
     build:
       context: ./deployment/faraday
-    image: ${IMAGE_PREFIX:-codeanalytics}/faraday:5.26.0
+    image: ${IMAGE_PREFIX:-codeanalytics}/faraday:5.26.1
     container_name: faraday_server
     profiles:
       - faraday
@@ -197,7 +197,7 @@ services:
 
   # Faraday Celery Worker (debouncer/pipelines - see Faraday changelog 5.20.0)
   faraday-worker:
-    image: ${IMAGE_PREFIX:-codeanalytics}/faraday:5.26.0
+    image: ${IMAGE_PREFIX:-codeanalytics}/faraday:5.26.1
     container_name: faraday_worker
     profiles:
       - faraday
@@ -231,7 +231,7 @@ services:
   # Faraday 5.26 moved periodic maintenance from self-rescheduling tasks to
   # Celery Beat. Run one scheduler per deployment, alongside the worker.
   faraday-beat:
-    image: ${IMAGE_PREFIX:-codeanalytics}/faraday:5.26.0
+    image: ${IMAGE_PREFIX:-codeanalytics}/faraday:5.26.1
     container_name: faraday_beat
     profiles:
       - faraday

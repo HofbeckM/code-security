@@ -143,10 +143,15 @@ branch and a bounded diff of existing dependency declarations, locks, Docker
 image pins and Action SHAs. Public Docker Hub/GHCR tag/digest pairs and upstream Action
 release commits are verified independently. It imports the changed pins into the
 central manifest, renders all references and `.tool-versions` (the CI Python/uv versions), and exports the
-agent lock from `uv.lock`. Airflow requirements are resolved with hashes and
-`--no-build`, without inherited service credentials; Airflow core must match the
-reviewed image. Arbitrary code changes, new sources, symlinks, major upgrades,
-downgrades, preview releases and image variant changes require manual review.
+agent lock from `uv.lock`. Airflow requirements are resolved for Python 3.12 with
+hashes and `--no-build`, seeded from the trusted default-branch lock instead of
+the proposed lock file. Changes to the Airflow image or direct requirements
+trigger this resolution; lock-only updates require manual review. Airflow core
+must match the reviewed image. Arbitrary code changes, new sources, symlinks,
+major upgrades, downgrades, new preview releases and image variant changes
+require manual review. Existing, unchanged vendor preview pins are retained.
+Python image updates may also require updating the pinned uv release when the
+new interpreter is not yet available in its managed-Python catalog.
 
 If synchronization changes files, the installed app creates a signed bot commit
 with an expected-head lease. Its token also updates branches that are behind the
@@ -158,8 +163,11 @@ with the exact PR head and repository, then waits for **all 21 named checks**,
 including the Airflow runtime test, from the expected GitHub apps. Only then does it
 submit a review bound to the exact SHA and request a squash merge with that same
 SHA. Workflow files are left to Dependabot: if an Action update leaves inconsistent
-workflow references, the controller stops for manual repair because `GITHUB_TOKEN`
-cannot author workflow-file changes. GitHub's branch rules still decide whether the merge is permitted. No bypass
+workflow references, the controller stops for manual repair because the
+repository app cannot author workflow-file changes. Minor and patch Action
+updates are grouped so CodeQL init and analyze update together; the verified
+CodeQL release also synchronizes the upload action in pipeline templates.
+GitHub's branch rules still decide whether the merge is permitted. No bypass
 actor or direct default-branch push is used. A changed head or base stops the merge.
 
 Repository setup, performed after this implementation passes CI:

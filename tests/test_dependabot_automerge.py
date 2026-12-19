@@ -3,6 +3,7 @@
 import base64
 import copy
 import json
+import re
 from unittest.mock import Mock
 
 import pytest
@@ -248,7 +249,10 @@ def test_python_pin_is_synchronized_then_second_pass_is_idempotent(monkeypatch):
     monkeypatch.setattr(bot, "verify_image", Mock())
     path = "deployment/pipeline/Dockerfile"
     old = (bot.ROOT / path).read_text()
-    new = old.replace("python:3.15.2-slim", "python:3.15.3-slim")
+    version = re.search(r"python:(\d+\.\d+\.\d+)-slim@", old)[1]
+    major, minor, patch = version.split(".")
+    target = f"{major}.{minor}.{int(patch) + 1}"
+    new = old.replace(f"python:{version}-slim", f"python:{target}-slim")
     github = Mock()
     github.content.side_effect = lambda name, _sha: (
         new if name == path else (bot.ROOT / name).read_text()
@@ -257,10 +261,10 @@ def test_python_pin_is_synchronized_then_second_pass_is_idempotent(monkeypatch):
     updated = {
         item["path"]: base64.b64decode(item["contents"]).decode() for item in additions
     }
-    assert "3.15.3" in updated["config/versions.yaml"]
-    assert "python 3.15.3" in updated[".tool-versions"]
+    assert target in updated["config/versions.yaml"]
+    assert f"python {target}" in updated[".tool-versions"]
     assert not any(name.startswith(".github/workflows/") for name in updated)
-    assert "3.15.3-slim" in updated["deployment/mcp/Dockerfile"]
+    assert f"{target}-slim" in updated["deployment/mcp/Dockerfile"]
     updated[path] = new
     github.content.side_effect = lambda name, _sha: updated.get(
         name, (bot.ROOT / name).read_text()
@@ -268,6 +272,64 @@ def test_python_pin_is_synchronized_then_second_pass_is_idempotent(monkeypatch):
     assert not bot.prepare_changes(
         github, [{"filename": name} for name in updated], "a" * 40
     )
+
+
+def test_airflow_lock_preserves_reviewed_vendor_preview_but_rejects_new_ones():
+    old = "opentelemetry-exporter-http-transport==0.67b1\nfastapi==0.165.2\n"
+    bot.stable_requirements(old, old.replace("0.165.2", "0.165.3"))
+    with pytest.raises(bot.NotEligible, match="Prerelease"):
+        bot.stable_requirements(old, old.replace("0.67b1", "0.68b1"))
+    with pytest.raises(bot.NotEligible, match="Major/downgrade"):
+        bot.stable_requirements(
+            old, old.replace("fastapi==0.165.2", "fastapi[standard]==1.0.0")
+        )
+
+
+def test_grouped_codeql_update_synchronizes_template(monkeypatch):
+    monkeypatch.setattr(bot, "verify_action", Mock())
+    path = ".github/workflows/codeql.yml"
+    original = (bot.ROOT / path).read_text()
+    data = bot.versions.load_manifest(bot.ROOT)
+    old = data["actions"]["github/codeql-action/init"]
+    major, minor, patch = old["version"].removeprefix("v").split(".")
+    target = f"v{major}.{minor}.{int(patch) + 1}"
+    new = original.replace(old["sha"], "b" * 40).replace(old["version"], target)
+    github = Mock()
+    github.content.side_effect = lambda name, _sha: (
+        new if name == path else (bot.ROOT / name).read_text()
+    )
+    changes = bot.prepare_changes(github, [{"filename": path}], "a" * 40)
+    updated = {
+        item["path"]: base64.b64decode(item["contents"]).decode() for item in changes
+    }
+    assert not any(name.startswith(".github/workflows/") for name in updated)
+    assert f"github/codeql-action/upload-sarif@{'b' * 40} # {target}" in updated[
+        "templates/github/testcenter-scan.yml"
+    ]
+
+
+def test_airflow_lock_compiles_from_trusted_seed(tmp_path, monkeypatch):
+    relative = "deployment/airflow/requirements.txt"
+    lock = tmp_path / relative
+    lock.parent.mkdir(parents=True)
+    manifest = bot.versions.load_manifest(bot.ROOT)
+    source = bot.ROOT / relative
+    requirements = lock.with_suffix(".in")
+    requirements.write_text((bot.ROOT / requirements.relative_to(tmp_path)).read_text())
+    lock.write_text("--extra-index-url https://untrusted.invalid/simple\n")
+
+    def compile_lock(command, **kwargs):
+        assert lock.read_text() == source.read_text()
+        assert command[command.index("--python-version") + 1] == "3.12"
+        assert "--no-build" in command
+        assert kwargs["cwd"] == tmp_path
+
+    monkeypatch.setattr(bot.subprocess, "run", compile_lock)
+    bot.refresh_locks(
+        tmp_path, [str(requirements.relative_to(tmp_path)), relative], manifest
+    )
+    with pytest.raises(bot.NotEligible, match="lock-only"):
+        bot.refresh_locks(tmp_path, [relative], manifest)
 
 
 def test_generated_file_edits_cannot_ride_on_a_bot_pr():

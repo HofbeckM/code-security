@@ -1,0 +1,28 @@
+# Root-context images need only these source trees and dependency manifests.
+# In particular, never send local credentials, checkouts, reports or backups
+# to a Docker builder (including remote builders).
+*
+!pyproject.toml
+!uv.lock
+!scripts/
+!scripts/**
+!utils/
+!utils/**
+!config/
+!config/**
+!deployment/
+!deployment/**
+!scanners/
+!scanners/**
+!agent/
+!agent/**
+
+# Private/generated content inside otherwise required source trees.
+**/__pycache__/
+**/*.py[cod]
+**/*.bak
+**/*.tmp
+**/*.key
+**/*.pem
+deployment/trivy/docker/*
+!deployment/trivy/docker/.gitkeep

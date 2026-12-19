@@ -1,5 +1,12 @@
 # Credentials and network access
 
+Root Docker build contexts use an allowlist in `.dockerignore`. Local env files,
+credentials, cloned repositories, reports, runtime data and backups are excluded,
+including registry credentials under `deployment/trivy/docker/`. Public CA
+certificates under `deployment/certs/` remain available to image builds; private
+key files are excluded. Keep installation-specific credentials outside Git and
+the build context even when using a remote Docker builder.
+
 Run `uv sync --frozen --all-extras`, then initialize a fresh installation:
 
 ```sh

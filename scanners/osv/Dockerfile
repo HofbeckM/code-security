@@ -3,7 +3,7 @@
 # =============================================================================
 # The version must match the osv-scanner service in docker-compose.yml.
 # OSV and its Go toolchain are pinned centrally in config/versions.yaml.
-FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS builder
 
 # Corporate root CAs in the builder too: without them "go install" fails
 # behind a proxy with TLS inspection when downloading from proxy.golang.org.

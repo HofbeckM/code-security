@@ -35,7 +35,7 @@ images:
   sonar_scanner: sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84
   zap: zaproxy/zap-stable:20261129@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
   faraday: faradaysec/faraday:5.26.1@sha256:a0bb868eb5628a7019af7992548df95176c6e218b434f27672ca50349a45f2cb
-  defectdojo_django: defectdojo/defectdojo-django:3.6.1@sha256:5ffb5a9f1057d894f373e3be6bc13872d5cf206a36841e1200dbc15a33965198
+  defectdojo_django: defectdojo/defectdojo-django:3.6.100@sha256:e3e3efa4eae23a0d6208a4df87ef8666265360c3e3f6bd7fb7a50e8c293ea266
   defectdojo_nginx: defectdojo/defectdojo-nginx:3.6.100@sha256:19fbc300b6c0e4af044435f8c7ac679c50fd44e1099cb49bf6377528204438ae
   osv: ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
   actionlint: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667

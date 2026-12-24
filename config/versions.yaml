@@ -41,8 +41,8 @@ images:
   actionlint: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 actions:
   actions/create-github-app-token:
-    version: v3.4.0
-    sha: f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+    sha: acaece7d8da19e4b5d04e168913c70a76932682e
+    version: v3.5.0
   actions/checkout:
     version: v7.0.1
     sha: 3d3c42e5aac5ba805825da76410c181273ba90b1

@@ -14,7 +14,7 @@ ARG OSV_SCANNER_VERSION=2.7.1
 RUN go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v${OSV_SCANNER_VERSION}
 
 # Final Image
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 LABEL maintainer="DevSecOps Team"
 LABEL description="Google OSV Scanner v2 for dependency CVE scans"

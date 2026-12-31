@@ -25,7 +25,7 @@ x-django: &django
 
 services:
   nginx:
-    image: defectdojo/defectdojo-nginx:3.6.100@sha256:19fbc300b6c0e4af044435f8c7ac679c50fd44e1099cb49bf6377528204438ae
+    image: defectdojo/defectdojo-nginx:3.6.201@sha256:8f5267d55f80a81b5ed3ed2255ac05c88a8762dffbc4e54db350c8cb8e6323da
     depends_on:
       uwsgi:
         condition: service_started

@@ -23,26 +23,26 @@ images:
   docker_cli: docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
   ubuntu: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
   nginx: nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
-  alpine: alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+  alpine: alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
   golang: golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
   sonarqube: sonarqube:26.12.0.136340-community@sha256:94ee8e7807f7eabc591eb00000a71d6d4e13327e631a3af0cd9b8abe2d3d6be6
   postgres: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
-  registry: registry:3.1.3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
+  registry: registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
   valkey: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
   trivy: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
   gitleaks: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-  dependency_check: owasp/dependency-check:13.0.0@sha256:0e8f69ad5b00d62000937f4e57189812343f6903d9c83ee712012d51542a020a
+  dependency_check: owasp/dependency-check:13.1.0@sha256:7b11ea0e9f693df5f1659ed2cc55efcced4febcf577f019aa0d43ccd89204a85
   sonar_scanner: sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84
   zap: zaproxy/zap-stable:20261129@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
   faraday: faradaysec/faraday:5.26.1@sha256:a0bb868eb5628a7019af7992548df95176c6e218b434f27672ca50349a45f2cb
-  defectdojo_django: defectdojo/defectdojo-django:3.6.1@sha256:5ffb5a9f1057d894f373e3be6bc13872d5cf206a36841e1200dbc15a33965198
-  defectdojo_nginx: defectdojo/defectdojo-nginx:3.6.100@sha256:19fbc300b6c0e4af044435f8c7ac679c50fd44e1099cb49bf6377528204438ae
+  defectdojo_django: defectdojo/defectdojo-django:3.6.100@sha256:e3e3efa4eae23a0d6208a4df87ef8666265360c3e3f6bd7fb7a50e8c293ea266
+  defectdojo_nginx: defectdojo/defectdojo-nginx:3.6.201@sha256:8f5267d55f80a81b5ed3ed2255ac05c88a8762dffbc4e54db350c8cb8e6323da
   osv: ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
   actionlint: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 actions:
   actions/create-github-app-token:
-    version: v3.4.0
-    sha: f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+    sha: acaece7d8da19e4b5d04e168913c70a76932682e
+    version: v3.5.0
   actions/checkout:
     version: v7.0.1
     sha: 3d3c42e5aac5ba805825da76410c181273ba90b1

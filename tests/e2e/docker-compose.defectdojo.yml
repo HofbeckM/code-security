@@ -12,7 +12,7 @@
 name: codeanalytics-e2e-dd
 
 x-django: &django
-  image: defectdojo/defectdojo-django:3.6.1@sha256:5ffb5a9f1057d894f373e3be6bc13872d5cf206a36841e1200dbc15a33965198
+  image: defectdojo/defectdojo-django:3.6.100@sha256:e3e3efa4eae23a0d6208a4df87ef8666265360c3e3f6bd7fb7a50e8c293ea266
   environment: &django-env
     DD_DEBUG: "False"
     DD_ALLOWED_HOSTS: "*"
@@ -25,7 +25,7 @@ x-django: &django
 
 services:
   nginx:
-    image: defectdojo/defectdojo-nginx:3.6.100@sha256:19fbc300b6c0e4af044435f8c7ac679c50fd44e1099cb49bf6377528204438ae
+    image: defectdojo/defectdojo-nginx:3.6.201@sha256:8f5267d55f80a81b5ed3ed2255ac05c88a8762dffbc4e54db350c8cb8e6323da
     depends_on:
       uwsgi:
         condition: service_started

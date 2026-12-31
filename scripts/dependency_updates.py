@@ -41,6 +41,7 @@ RENOVATE_SCHEMA = "https://docs.renovatebot.com/renovate-schema.json"
 RENOVATE_MANAGERS = {
     "pep621": "pep621",
     "pip_requirements": "pip_requirements",
+    "npm": "npm",
     "dockerfile": "dockerfile",
     "github-actions": "github-actions",
     "docker-compose": "docker-compose",

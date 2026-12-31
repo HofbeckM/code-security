@@ -36,6 +36,7 @@ def test_root_build_context_excludes_private_local_state(tmp_path):
         "deployment/trivy/docker/config.json",
         "config/repositories.yaml.bak",
         "deployment/certs/private.key",
+        "deployment/pipeline/node/node_modules/.cache/private.json",
     )
     required = (
         "pyproject.toml",
@@ -46,6 +47,9 @@ def test_root_build_context_excludes_private_local_state(tmp_path):
         "deployment/certs/local-root.crt",
         "scanners/dependency-check/scripts/run-scan.sh",
         "agent/requirements.lock",
+        "deployment/pipeline/node/package.json",
+        "deployment/pipeline/node/package-lock.json",
+        "deployment/pipeline/node/cli.js",
     )
     for relative in (*private, *required):
         target = context / relative

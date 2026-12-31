@@ -19,6 +19,7 @@
 
 # Private/generated content inside otherwise required source trees.
 **/__pycache__/
+**/node_modules/
 **/*.py[cod]
 **/*.bak
 **/*.tmp

@@ -36,6 +36,15 @@ installing project packages belongs in an isolated build environment. This
 removes unused package-manager dependencies from the worker and broker without
 hiding their remaining installed packages from image scans.
 
+The depcheck runtime uses `deployment/pipeline/node/package-lock.json` with
+`npm ci --ignore-scripts`. Its targeted minimatch override uses the modern
+patched release; `cli.js` adapts its named function to depcheck's older callable
+API in that CLI process. Installed third-party sources are not modified. The
+runtime smoke test checks JS, TypeScript, JSX and gulp plugin matching without
+network access or npm/npx. Dependency updates for this lock are managed through
+the `pipeline-node` area of `config/dependency-updates.yaml`; an upgrade must
+pass the adapter and scanner behavior checks.
+
 - Report directories left behind by earlier root containers belong to root. Fix once with
   `sudo chown -R "$(id -u):$(id -g)" reports` (or remove the affected project directory).
 - The trivy cache moved to the volume `trivy_cache_scanner` (mounted at `/cache/trivy`, writable

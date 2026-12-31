@@ -65,6 +65,15 @@ areas:
     renovate:
       manager: pip_requirements
 
+  - id: pipeline-node
+    description: Locked depcheck runtime and its minimatch compatibility adapter
+    owner: dependabot
+    dependabot:
+      ecosystem: npm
+      directories: [/deployment/pipeline/node]
+    renovate:
+      manager: npm
+
   - id: docker-from
     description: FROM lines of the Dockerfiles below deployment/* and scanners/*
     owner: dependabot

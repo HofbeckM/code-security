@@ -1,5 +1,15 @@
 # Credentials and network access
 
+For a complete local ARQ installation with persistent DefectDojo on Windows,
+see the [WSL deployment notes](local-wsl.md).
+
+Root Docker build contexts use an allowlist in `.dockerignore`. Local env files,
+credentials, cloned repositories, reports, runtime data and backups are excluded,
+including registry credentials under `deployment/trivy/docker/`. Public CA
+certificates under `deployment/certs/` remain available to image builds; private
+key files are excluded. Keep installation-specific credentials outside Git and
+the build context even when using a remote Docker builder.
+
 Run `uv sync --frozen --all-extras`, then initialize a fresh installation:
 
 ```sh
@@ -64,6 +74,14 @@ loopback API allowlist and a required key. Its local host-port mapping is remove
 The broker runs the fixed scanner script inside ZAP, where loopback remains
 reachable. Other containers cannot directly drive its API. The health probe
 reads the key from the container environment and sends it in a header.
+The scan wrapper also authenticates with a header and omits request exception
+details from diagnostics. It uses IPv4 loopback, serializes access to the
+automation daemon and creates a separate named session per target run. The
+daemon is reserved for automation; do not share its session with interactive
+work. Reports are written only after passive processing completes. Failed scan
+starts, unavailable status/alerts and incomplete configured authentication fail
+the scan instead of producing an empty success report. Session files stay under
+ZAP's writable home; retain the generated reports for durable history.
 
 Worker and Trivy have no Docker socket. Only the semantic Unix broker has host
 daemon authority. It is more restrictive than an HTTP socket proxy that allows

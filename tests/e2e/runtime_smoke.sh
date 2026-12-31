@@ -129,6 +129,8 @@ PY
 test -s reports/self/merged.sarif
 echo "Full stack started, MCP verified, three-scanner source gate passed."
 
+"${compose[@]}" exec -T arq-worker python - < tests/e2e/depcheck_smoke.py
+
 # A local-only image proves the archive path without sharing the daemon.
 docker build -t codeanalytics/broker-smoke:integration - <<'DOCKERFILE'
 FROM scratch

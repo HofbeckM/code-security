@@ -115,7 +115,12 @@ def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
 
 def docker_available() -> bool:
     try:
-        return docker("info", check=False).returncode == 0
+        # A formatted response checks the daemon without enumerating client
+        # plugins, which can stall when WSL discovers Windows Desktop plugins.
+        return (
+            docker("info", "--format", "{{.ServerVersion}}", check=False).returncode
+            == 0
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
 

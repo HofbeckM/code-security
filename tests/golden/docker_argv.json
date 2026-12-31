@@ -190,7 +190,7 @@
         "docker",
         "exec",
         "-e",
-        "ZAP_HOST=localhost",
+        "ZAP_HOST=127.0.0.1",
         "-e",
         "ZAP_PORT=8080",
         "zap_scanner",

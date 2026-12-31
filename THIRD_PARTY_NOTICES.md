@@ -31,6 +31,7 @@ respective license apply to those images.
 | .NET SDK | `dotnet-sdk` release archive (CI agent image) | MIT | Verified by SHA-512. |
 | Eclipse Temurin JDK | OpenJDK archive (CI agent image) | GPL-2.0 with Classpath Exception | Verified by SHA-256. A redistributed agent image includes it. |
 | Node.js | `node` release archive (CI agent image) | MIT | Verified by SHA-256; bundles further components under their own licenses. |
+| depcheck / minimatch | locked pipeline Node runtime | MIT / ISC | Runtime package licenses are retained in node_modules. The project-owned CLI adapter preserves depcheck's callable minimatch interface. |
 | sonar-scanner (CLI) | release archive (CI agent image) | LGPL-3.0 | |
 | SonarScanner for .NET (`dotnet-sonarscanner`) | release archive (CI agent image) | LGPL-3.0 | |
 | Base OS packages | Alpine / Debian / Ubuntu / Amazon Linux | various (incl. GPL) | Part of the upstream base images. |

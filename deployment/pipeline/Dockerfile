@@ -83,6 +83,7 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 ARG NODE_VERSION=26.14.0
 ARG NODE_SHA256=a7fa9204c3f21869de0e3e6658ad8fbd119ade99de373d5791c3b72a7f34341c
 ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+COPY deployment/pipeline/node/ /opt/depcheck-runtime/
 RUN TARBALL="node-v${NODE_VERSION}-linux-x64.tar.gz" \
     && curl -fsSLo "/tmp/${TARBALL}" \
         "https://nodejs.org/dist/v${NODE_VERSION}/${TARBALL}" \
@@ -90,8 +91,14 @@ RUN TARBALL="node-v${NODE_VERSION}-linux-x64.tar.gz" \
     && tar -xzf "/tmp/${TARBALL}" -C /usr/local --strip-components=1 \
         --no-same-owner --exclude=CHANGELOG.md --exclude=README.md \
     && rm "/tmp/${TARBALL}" \
-    && npm install -g depcheck@1.4.7 \
-    && npm cache clean --force
+    && npm ci --prefix /opt/depcheck-runtime --omit=dev --ignore-scripts --no-audit --no-fund \
+    && chmod 0555 /opt/depcheck-runtime/cli.js \
+    && ln -s /opt/depcheck-runtime/cli.js /usr/local/bin/depcheck \
+    && npm cache clean --force \
+    # Package installation belongs to the build stage. Keep Node and depcheck,
+    # but omit npm's unused dependency tree from the running worker/broker.
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 # Working directory
 WORKDIR /workspace

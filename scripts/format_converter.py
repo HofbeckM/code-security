@@ -37,11 +37,14 @@ def _normalize_sonar_url(sonar_url: str) -> str:
     scan.py passes SONAR_HOST_URL as http://sonarqube:9000 so that the
     sonar-scanner container reaches the server on the Docker network. On the
     host this name cannot be resolved; only the published port leads there.
-    If the export itself runs in a container (arq-worker),
-    the reverse applies - recognisable by HOST_PROJECT_ROOT, which
-    docker-compose.yml only sets there (see process_utils.host_path).
+    The broker executor runs the export in the worker container and needs the
+    Docker address even when HOST_PROJECT_ROOT is unset. Preserve the legacy
+    HOST_PROJECT_ROOT signal for other container executors.
     """
-    if os.getenv("HOST_PROJECT_ROOT", "").strip():
+    if (
+        os.getenv("SCAN_EXECUTOR") == "broker"
+        or os.getenv("HOST_PROJECT_ROOT", "").strip()
+    ):
         return sonar_url
     return sonar_url.replace("sonarqube:9000", "localhost:9001")
 

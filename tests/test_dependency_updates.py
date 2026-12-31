@@ -19,6 +19,7 @@ DEPENDABOT_SCHEMA = ROOT / "tests" / "schemas" / "dependabot-2.0.json"
 UPSTREAM_DEPENDABOT = [
     ("uv", ["/"]),
     ("pip", ["/deployment/airflow"]),
+    ("npm", ["/deployment/pipeline/node"]),
     ("docker", ["/deployment/*", "/scanners/*", "/agent"]),
     ("github-actions", ["/"]),
     ("docker-compose", ["/", "/tests/e2e"]),

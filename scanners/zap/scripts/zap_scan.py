@@ -4,15 +4,19 @@ OWASP ZAP automation script for DAST scans.
 """
 
 import argparse
+import fcntl
 import json
 import os
 import sys
 import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
 
 import requests
 
 # ZAP API configuration
-ZAP_HOST = os.getenv("ZAP_HOST", "localhost")
+ZAP_HOST = os.getenv("ZAP_HOST", "127.0.0.1")
 ZAP_PORT = os.getenv("ZAP_PORT", "8090")
 # The ZAP daemon only runs in the internal Docker network, hence http by default.
 # Switch to https when connecting over an untrusted network.
@@ -46,17 +50,18 @@ def zap_request(endpoint: str, params: dict | None = None) -> dict:
     if params is None:
         params = {}
 
-    params["apikey"] = ZAP_API_KEY
-
     url = f"{ZAP_SCHEME}://{ZAP_HOST}:{ZAP_PORT}/{endpoint}"
 
     try:
-        response = requests.get(url, params=params, timeout=30)
+        response = requests.get(
+            url, params=params, headers={"X-ZAP-API-Key": ZAP_API_KEY}, timeout=30
+        )
         response.raise_for_status()
         return response.json()
-    except requests.RequestException as e:
-        print(f"ZAP API Error: {e}")
-        return {"error": str(e)}
+    except requests.RequestException:
+        # Exception messages may contain a request URL or reflected credentials.
+        print("ZAP API request failed")
+        return {"error": "ZAP API request failed"}
 
 
 def wait_for_zap() -> bool:
@@ -148,18 +153,21 @@ def spider_scan(target_url: str, max_depth: int = 5) -> str:
         "JSON/spider/action/scan/", {"url": target_url, "maxChildren": max_depth}
     )
 
-    scan_id = result.get("scan", "0")
+    scan_id = _scan_id(result)
 
     # Wait for completion
-    while True:
+    deadline = time.monotonic() + 1800
+    while time.monotonic() < deadline:
         status = zap_request("JSON/spider/view/status/", {"scanId": scan_id})
-        progress = int(status.get("status", "100"))
+        progress = _scan_number(status, "status")
         print(f"Spider Progress: {progress}%")
 
         if progress >= 100:
             break
 
         time.sleep(2)
+    else:
+        raise RuntimeError("ZAP spider timed out")
 
     return scan_id
 
@@ -180,20 +188,69 @@ def active_scan(target_url: str) -> str:
         "JSON/ascan/action/scan/", {"url": target_url, "recurse": "true"}
     )
 
-    scan_id = result.get("scan", "0")
+    scan_id = _scan_id(result)
 
     # Wait for completion
-    while True:
+    deadline = time.monotonic() + 1800
+    while time.monotonic() < deadline:
         status = zap_request("JSON/ascan/view/status/", {"scanId": scan_id})
-        progress = int(status.get("status", "100"))
+        progress = _scan_number(status, "status")
         print(f"Active Scan Progress: {progress}%")
 
         if progress >= 100:
             break
 
         time.sleep(5)
+    else:
+        raise RuntimeError("ZAP active scan timed out")
 
     return scan_id
+
+
+def _scan_id(result: dict) -> str:
+    value = str(result.get("scan", ""))
+    if not value.isdecimal():
+        raise RuntimeError("ZAP did not start the requested scan")
+    return value
+
+
+def _scan_number(result: dict, key: str) -> int:
+    value = str(result.get(key, ""))
+    if not value.isdecimal():
+        raise RuntimeError("ZAP returned an invalid scan status")
+    return int(value)
+
+
+def wait_for_passive_scan(timeout: int = 300) -> None:
+    """Spider completion does not mean passive alert processing is finished."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = zap_request("JSON/pscan/view/recordsToScan/")
+        if _scan_number(result, "recordsToScan") == 0:
+            return
+        time.sleep(2)
+    raise RuntimeError("ZAP passive scan timed out; no complete report is available")
+
+
+@contextmanager
+def scan_session():
+    """Serialize use of the automation daemon and retain separate scan sessions."""
+    home = Path.home()
+    descriptor = os.open(
+        home / ".codeanalytics-scan.lock", os.O_CREAT | os.O_RDWR, 0o600
+    )
+    with os.fdopen(descriptor, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            name = str(home / f"codeanalytics-{uuid.uuid4().hex}.session")
+            result = zap_request(
+                "JSON/core/action/newSession/", {"name": name, "overwrite": "false"}
+            )
+            if result.get("Result") != "OK":
+                raise RuntimeError("ZAP could not create an isolated scan session")
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def get_alerts(base_url: str | None = None) -> list:
@@ -211,7 +268,9 @@ def get_alerts(base_url: str | None = None) -> list:
         params["baseurl"] = base_url
 
     result = zap_request("JSON/alert/view/alerts/", params)
-    return result.get("alerts", [])
+    if not isinstance(result.get("alerts"), list):
+        raise TypeError("ZAP alerts could not be retrieved")
+    return result["alerts"]
 
 
 def generate_report(target_url: str, output_file: str | None = None) -> dict:
@@ -225,6 +284,7 @@ def generate_report(target_url: str, output_file: str | None = None) -> dict:
     Returns:
         Report data
     """
+    wait_for_passive_scan()
     alerts = get_alerts(target_url)
 
     # Categorize by risk
@@ -248,6 +308,27 @@ def generate_report(target_url: str, output_file: str | None = None) -> dict:
         print(f"Report saved: {output_file}")
 
     return report
+
+
+def _run_scan(args):
+    """Run one target while owning the daemon's session lock."""
+    # Azure AD authentication (optional)
+    token = get_azuread_token()
+    if token:
+        print("Azure AD token received, configuring Authorization header in ZAP...")
+        configure_bearer_auth(token)
+    elif any([AUTH_TENANT_ID, AUTH_CLIENT_ID, AUTH_USERNAME, AUTH_PASSWORD]):
+        raise RuntimeError(
+            "Azure AD authentication failed; refusing an unauthenticated scan"
+        )
+    else:
+        print("No Azure AD auth configured - scan runs unauthenticated.")
+
+    if args.type in ["spider", "full"]:
+        spider_scan(args.target, args.depth)
+    if args.type in ["active", "full"]:
+        active_scan(args.target)
+    return generate_report(args.target, output_file=args.output)
 
 
 def main():
@@ -275,28 +356,8 @@ def main():
         print("ERROR: ZAP not reachable")
         sys.exit(1)
 
-    # Azure AD authentication (optional)
-    token = get_azuread_token()
-    if token:
-        print("Azure AD token received, configuring Authorization header in ZAP...")
-        configure_bearer_auth(token)
-    elif any([AUTH_TENANT_ID, AUTH_CLIENT_ID, AUTH_USERNAME, AUTH_PASSWORD]):
-        print(
-            "WARNING: Azure AD auth partially configured, but token request "
-            "failed - scan runs unauthenticated."
-        )
-    else:
-        print("No Azure AD auth configured - scan runs unauthenticated.")
-
-    # Run scans
-    if args.type in ["spider", "full"]:
-        spider_scan(args.target, args.depth)
-
-    if args.type in ["active", "full"]:
-        active_scan(args.target)
-
-    # Generate report
-    report = generate_report(args.target, output_file=args.output)
+    with scan_session():
+        report = _run_scan(args)
 
     print("\n=== Scan results ===")
     print(f"Target: {args.target}")
